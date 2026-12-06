@@ -78,6 +78,7 @@ The general shape is:
     filter: <expr>,            # optional
     extend_candidates: false,  # default
     keep_pruned_connections: false,  # default
+    layout: 2,                 # default
 }
 ```
 
@@ -85,13 +86,14 @@ The general shape is:
 | --- | --- | --- |
 | `dim` | required | Dimension of the indexed vectors. Must equal the declared dimension of every column in `fields`; a mismatch is rejected at creation (`Cannot create HNSW index with field v of dimension 4 (expected 3)`). |
 | `fields` | required | The columns to index. Each must be a vector column of matching `dim` and `dtype`; a field may also hold `null` (the row is skipped) or a **list** of such vectors (each element is indexed separately). |
-| `m` (alias `m_neighbours`) | required | Maximal number of outgoing connections per node in the graph. Layer 0 allows up to `2 * m`. |
+| `m` (alias `m_neighbours`) | required | Maximal number of outgoing connections per node in the graph. Layer 0 allows up to `2 * m`; since mnestic 0.21.0 a new vertex selects `m` links there and back-links fill the rest. |
 | `ef_construction` (alias `ef`) | required | Candidate-pool breadth while building; larger values give a better graph, slower build. See the [HNSW paper](https://arxiv.org/abs/1603.09320). |
 | `dtype` | `F32` | Element type of the indexed vectors: `F32` or `F64`. |
 | `distance` (alias `dist`) | `L2` | Distance metric: `L2`, `Cosine`, or `IP` (inner product). |
 | `filter` | none | An expression over the relation's columns; only rows where it evaluates to `true` are indexed. |
 | `extend_candidates` | `false` | Also consider the candidates' own neighbours when selecting links. |
 | `keep_pruned_connections` | `false` | Retain some connections that the selection heuristic would discard. |
+| `layout` | `2` | On-disk graph layout: `1` (one row per directed edge) or `2` (packed adjacency, mnestic 0.21.0). See [HNSW layout v2](#hnsw-layout-v2-0210). |
 
 Omitting a required option is an error (`ef_construction must be set`,
 `m_neighbours must be set`), so effectively every index names its four core
@@ -276,6 +278,34 @@ set query where completeness is required. There is no automatic exact-routing
 strategy in this release. Review the [latency caveats](/docs/release-notes#0190)
 and measure your own read/write workload before upgrading.
 
+### HNSW layout v2 (0.21.0)
+
+<Callout type="fork">Specific to mnestic 0.21.0</Callout>
+
+New HNSW indexes use a packed adjacency layout. Layout v1 stores one row per
+directed edge, so reading a vertex's neighbours takes an iterator seek and a
+decode per edge, and pruned edges stay behind as rows that later scans step over.
+Layout v2 stores each vertex's out-neighbours on one layer as a single packed row
+with their distances, plus a reverse-edge row per link, so a neighbour read is one
+point lookup and a removal finds its in-neighbours without a scan. On a
+20,000-vector benchmark it roughly halves the cost of an insert, on plain and
+transaction-time relations, with recall@10 unchanged.
+
+- `::hnsw create` builds v2 unless the options say `layout: 1`. The environment
+  variable `MNESTIC_HNSW_LAYOUT_V2=0` makes v1 the default for a whole process.
+- `::indices <relation>` reports each index's `layout_version`.
+- Existing indexes keep layout v1 and stay readable and writable; nothing is
+  rebuilt at open. [`::reindex`](/docs/system-ops#reindex-rel_name) rebuilds a
+  relation's HNSW indexes as v2 in one transaction.
+
+<Callout type="warning">
+  **0.20.0 and earlier cannot read a v2 index.** On a relation that has one, their
+  vector searches and writes fail with `eval::corrupt_value_blob`. The data is
+  intact and 0.21.0 reads it normally; do not run `::repair_corrupt` as that error
+  suggests, since it would delete the index rows. To keep a database usable by an
+  older engine, create its indexes with `layout: 1`; `::reindex` always builds v2.
+</Callout>
+
 ### The index as a graph relation
 
 The index itself is readable as a normal (read-only) relation, which makes the
@@ -311,9 +341,15 @@ came from.
 For a row linking two different vectors, `dist` is the distance between them
 and `hash` is `null`. For a self-loop (`fr` equals `to`), `dist` stores the
 node's out-degree and `hash` a hash of the vector, used for conflict
-detection. `ignore_link` marks links to be skipped during search; the graph is
-guaranteed symmetric, but the two directions may have different `ignore_link`
-values (they are never both `true`).
+detection. `ignore_link` marks links to be skipped during search. On a layout v1
+index the graph is guaranteed symmetric, but the two directions may have
+different `ignore_link` values (they are never both `true`).
+
+A [layout v2](#hnsw-layout-v2-0210) index reads with the same schema, and prefix
+and range scans behave as on v1, but its rows are the live directed links only:
+`ignore_link` is always `false`, and a link appears in one direction unless both
+vertices keep it. Self-loop rows and the layer `1` entry-point marker read as
+above.
 
 Always constrain `layer`: it is the leading key column, so grounding it (and
 optionally the `fr_*` columns after it) turns the read into a prefix scan;
@@ -405,6 +441,8 @@ score and add `:order -s` to present results ranked.
 | `bind_score` | none | Binds the relevance score. |
 | `candidates` | none | A constant list of eligible base-relation primary keys. One-column keys use scalar list elements; composite keys use lists in declared key order. Applied before sorting and `k`. |
 | `filter` | none | An expression evaluated on each scored candidate; rows failing it are skipped before `k` is filled. |
+| `lookup` | none | The name of a second stored relation with the same logical key as the indexed one, read for each ranked hit. Requires `lookup_bind` and `filter`. See [Filtering through another relation](#filtering-through-another-relation-0210). |
+| `lookup_bind` | none | A non-empty list of column names of the `lookup` relation, bound for `filter` to use. |
 
 ### Transactional FTS statistics (0.19.0)
 
@@ -423,34 +461,61 @@ abort the explicit transaction. See the
 
 ### Persisted FTS statistics (0.19.3)
 
-<Callout type="fork">Specific to mnestic 0.19.3 (Rust API, RocksDB, opt-in)</Callout>
+<Callout type="fork">
+  Specific to mnestic 0.19.3 (RocksDB). On by default since 0.21.0; opt-in
+  before.
+</Callout>
 
-A search needs each index's document and token totals. By default they live in
-memory, so a search after opening the database, or one whose snapshot overlaps a
-write commit, rescans every posting of the index. On RocksDB at 40,000 documents
-that took a median 1,168 ms while a writer committed, against 122 ms warm, and the
-scan grows with the index.
+A search needs each index's document and token totals. Held only in memory, they
+must be recomputed by a scan of every posting of the index after opening the
+database, or whenever a search's snapshot overlaps a write commit. On RocksDB at
+40,000 documents that took a median 1,168 ms while a writer committed, against
+122 ms warm, and the scan grows with the index: at 400k chunks under 20 writes a
+second, full-text p99 was 3,364 ms without persisted totals and 51 ms with them.
 
-Call `db.enable_persisted_fts_stats()` to store a base record plus one delta
-record per write transaction inside each index's key range. Writers write only
-their own delta, so they never contend; a read-only search sums the base and the
-deltas visible to its snapshot, exactly, with no scan.
+Persisted totals store a base record plus one delta record per write transaction
+inside each index's key range. Writers write only their own delta, so they never
+contend; a read-only search sums the base and the deltas visible to its snapshot,
+exactly, with no scan.
 
+Since 0.21.0 they are on by default for RocksDB: `new_cozo_rocksdb`,
+`new_cozo_rocksdb_with_memory` and `DbInstance::new("rocksdb", …)` enable them at
+open, and the engine maintains them itself. A search that finds an index unseeded,
+or holding 256 or more unfolded deltas, and a writer whose deltas to an index reach
+256, mark the index; after the script ends, the engine seeds or folds it in short
+transactions of its own. The first script that searches an index after a reset
+therefore pays one posting scan. A failed automatic seed is not retried for 30
+seconds. To opt out, pass `{"persisted_fts_stats": false}` in the RocksDB options:
+
+```rust
+let db = DbInstance::new("rocksdb", "./memory.db", r#"{"persisted_fts_stats": false}"#)?;
+```
+
+or open with `new_cozo_rocksdb_without_fts_stats`. The manual calls remain for
+hosts that want control:
+
+- `db.enable_persisted_fts_stats()` returns `Trusted`, `Reset` or (on other
+  backends) `Unsupported`; a second call returns the first one's outcome.
 - `db.seed_fts_stats()` computes the base by one scan in a read-only snapshot and
   installs it in a short write transaction, without pausing writers. An index is
   unseeded until then and behaves exactly as before.
 - `db.fold_fts_stats(min_deltas)` folds an index's deltas into its base once it
-  holds at least that many. Call it periodically; it never pauses writers.
+  holds at least that many; it never pauses writers.
 - `db.verify_fts_stats()` compares the persisted totals with a scan, reporting the
   number of unfolded deltas; `db.repair_fts_stats()` reseeds any index that
   disagrees.
+- `db.set_fts_stats_upkeep(false)` keeps the records but leaves seeding and
+  folding to the host.
+
+Python exposes `enable_persisted_fts_stats()`, which returns `"trusted"`,
+`"reset"` or `"unsupported"`, and `seed_fts_stats()`, which returns the number of
+indexes seeded.
 
 Records are trusted only if nothing else wrote to the store since the last clean
 close: the engine records RocksDB's sequence number at close and compares it at
 the next enable. After a crash, a restore, or a write by an engine without this
 feature, the records are ignored until reseeded. Index build and reindex also
-leave the index unseeded. Off unless enabled; no storage version change. Rust API
-only for now.
+leave the index unseeded. No storage version change.
 
 ### Candidate-scoped FTS (0.17.0)
 
@@ -520,6 +585,44 @@ binding list:
 (This holds for the HNSW and LSH atoms too: a filter expression can only see
 columns that appear before the bar; referencing an unnamed column fails with
 `Cannot find binding`.)
+
+### Filtering through another relation (0.21.0)
+
+<Callout type="fork">Specific to mnestic 0.21.0</Callout>
+
+When the column to filter on lives in a second stored relation keyed like the
+indexed one, name it with `lookup:` and list the columns to bind with
+`lookup_bind:`. For each ranked hit the search reads that relation's current row
+for the hit's key, binds the listed columns, and evaluates `filter:` on them:
+
+```prolog
+:create memory_scope { id: String => space: String }
+
+?[id, s] := ~memory:by_text{ id |
+        query: 'compaction stalls',
+        k: 5,
+        lookup: 'memory_scope',
+        lookup_bind: ['space'],
+        filter: space == 'ops',
+        bind_score: s,
+    }
+```
+
+- `lookup`, `lookup_bind` and `filter` must be given together. `lookup` must name
+  a stored base relation (not an index or a `_` temporary relation) whose logical
+  key has the same column types as the indexed relation's; a `Validity` key is
+  rejected. A transaction-time relation's key is taken without `tt`, and its
+  current row is read; under `:as_of`, a transaction-time lookup relation fails
+  with `search::as_of_unsupported`.
+- `lookup_bind` lists column names of the lookup relation, keys or values. The
+  bindings are local to `filter` and must not repeat a variable the atom already
+  binds, including those of `bind_score` and `bind_spans`.
+- Ranking is unchanged: hits are scored over the whole index (or the
+  `candidates:` list), and the filter decides which of them, best first, fill `k`.
+  For plain-term queries the search reads matching rows best first and widens
+  once over the retained postings when too few pass.
+- A hit with no row in the lookup relation is skipped and recorded as an
+  `fts.missing_lookup_row` warning (`::warnings`).
 
 ### The query mini-language
 
@@ -654,6 +757,10 @@ rows tie:
 ['m3', 2.562]
 ['m4', 2.562]
 ```
+
+Since mnestic 0.21.0, documents at equal score rank by ascending key on every
+search path, so which tied documents fill `k` is deterministic; before, it
+followed hash order.
 
 `tf_idf` (the upstream default) also ties them, since every term appears once
 in each document and it applies no length normalization:

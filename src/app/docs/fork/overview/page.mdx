@@ -28,6 +28,21 @@ The version was bumped to **0.8.0** to mark the fork's identity rather than
 
 ## Highlights by release
 
+### 0.21.0 — a packed HNSW layout and faster full-text search under writes
+
+New HNSW indexes store each vertex's neighbours on a layer as one packed row
+(layout v2), which roughly halves insert cost and cuts the commit lock a
+transaction-time commit holds by 64–70%; 0.20.0 and earlier cannot read a v2
+index, so `layout: 1` keeps one usable by an older engine. Full-text searches of
+plain terms rank only the top `k` (median 33–40 ms to 16 ms at 400k documents),
+ties at equal score rank by ascending key, and `lookup:` filters ranked hits on
+a second relation with the same key. Persisted BM25 totals are on by default for
+RocksDB, taking full-text p99 under 20 writes a second from 3,364 ms to 51 ms at
+400k chunks. A join on a temporal relation's whole key seeks that key. No storage
+version change; mnestic-rocks moves to 0.1.15.
+
+→ [Proximity search](/docs/proximity-search#hnsw-layout-v2-0210) · [Release notes](/docs/release-notes#0210)
+
 ### 0.20.0 — search, triggers and graph projections on transaction-time relations
 
 A relation with a `TxTime` column and no `Validity` column can carry FTS, HNSW,

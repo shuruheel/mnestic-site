@@ -64,7 +64,10 @@ The first such open fixes the process-default configuration; later identical
 configs join the same block cache and write-buffer manager, while a different
 config is a typed conflict. Rust hosts that need several independent envelopes
 can construct `RocksMemoryResources` handles and call
-`new_cozo_rocksdb_with_memory`. An engine name that was not compiled in fails at
+`new_cozo_rocksdb_with_memory`. Since 0.21.0 a RocksDB open also turns on
+[persisted BM25 totals](/docs/proximity-search#persisted-fts-statistics-0193);
+add `"persisted_fts_stats": false` to the options to open without them. An
+engine name that was not compiled in fails at
 runtime with a clear error, so a build that wants RocksDB must enable the
 `storage-rocksdb` feature.
 

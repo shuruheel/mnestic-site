@@ -83,12 +83,22 @@ mnestic inherits CozoDB's storage backends. Select them with Cargo features:
 
 ```toml
 # Cargo.toml — enable the RocksDB backend
-mnestic = { version = "0.20.0", features = ["storage-rocksdb"] }
+mnestic = { version = "0.21.0", features = ["storage-rocksdb"] }
 ```
 
 <Callout type="note">
   RocksDB compiles a C++ dependency, so the first build is slow. The in-memory
   and SQLite backends need no native toolchain.
+</Callout>
+
+<Callout type="fork">
+  Specific to mnestic 0.21.0 (via **mnestic-rocks 0.1.15**). Each RocksDB block
+  cache shard is at least 16 MiB, so the Bloom filter of a large SST stays cached
+  instead of being reread on every point lookup. Persisted BM25 totals are on by
+  default (opt out with `{"persisted_fts_stats": false}` in the RocksDB options),
+  and new HNSW indexes use layout v2, which **0.20.0 and earlier cannot read**:
+  to keep a database usable by an older engine, create its HNSW indexes with
+  `layout: 1` and do not run `::reindex`. Upgrading from 0.20 needs no migration.
 </Callout>
 
 <Callout type="fork">
@@ -116,7 +126,7 @@ mnestic = { version = "0.20.0", features = ["storage-rocksdb"] }
   Rust's off-by-default `columnar-io` feature:
 
   ```toml
-  mnestic = { version = "0.20.0", features = ["columnar-io"] }
+  mnestic = { version = "0.21.0", features = ["columnar-io"] }
   ```
 
   Published Python wheels and source distributions include this support, so
