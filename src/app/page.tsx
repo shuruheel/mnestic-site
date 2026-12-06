@@ -296,9 +296,9 @@ const forkItems = [
     metric: "update p50 300 → 20 ms; filtered recall 0.18 → 1.0 (SQLite, 40,000 rows)",
   },
   {
-    ver: "0.12.0",
-    t: "Fills a context window from the graph in one call",
-    metric: "cheapest-first expansion under a hard node budget, 2–4× faster than a host-side loop",
+    ver: "0.21.0",
+    t: "Full-text search stays fast while writes commit",
+    metric: "p99 under 20 writes/s 3,364 → 51 ms at 400k chunks; HNSW inserts about 2× cheaper",
   },
   {
     ver: "0.10.0",
@@ -415,7 +415,7 @@ export default function Home() {
         <section className="relative grid grid-cols-1 gap-12 pt-20 pb-24 lg:grid-cols-[1.05fr_0.95fr] lg:gap-10 lg:pt-28">
           <div>
             <p className="rise mb-7 font-mono text-[0.75rem] text-[var(--color-paper-dim)]" style={{ animationDelay: "0s" }}>
-              a maintained fork of CozoDB · v0.20.0
+              a maintained fork of CozoDB · v0.21.0
             </p>
 
             <h1
@@ -718,7 +718,7 @@ export default function Home() {
 cargo add mnestic
 
 # or, with RocksDB storage:
-# mnestic = { version = "0.20", features = ["storage-rocksdb"] }`}
+# mnestic = { version = "0.21", features = ["storage-rocksdb"] }`}
               />
               <Code
                 lang="rust"

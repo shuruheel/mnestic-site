@@ -330,6 +330,13 @@ functions, index-time filters — are documented in
   [Non-blocking HNSW builds](/docs/fork/non-blocking-hnsw).
 </Callout>
 
+<Callout type="fork">
+  Since mnestic 0.21.0, new HNSW indexes use the packed adjacency layout v2,
+  which 0.20.0 and earlier cannot read. Pass `layout: 1` to build the per-edge v1
+  layout instead; `::indices` reports each index's `layout_version`. See
+  [HNSW layout v2](/docs/proximity-search#hnsw-layout-v2-0210).
+</Callout>
+
 ### `::fts create` / `::fts drop`
 
 Manage full-text search indices. A full-text index lets a query match stored
@@ -374,7 +381,7 @@ each one's full configuration. With the four indexes above in place:
 
 ```
 ['by_kind',  'normal', ['memory:by_kind'],  {'indices': [1, 0]}]
-['semantic', 'hnsw',   ['memory:semantic'], {'distance': 'Cosine', 'dtype': 'F32', 'ef_construction': 50, 'extend_candidates': false, 'keep_pruned_connections': false, 'level_multiplier': 0.36067376022224085, 'm_max': 16, 'm_max0': 32, 'm_neighbours': 16, 'vec_dim': 4, 'vec_fields': [5]}]
+['semantic', 'hnsw',   ['memory:semantic'], {'distance': 'Cosine', 'dtype': 'F32', 'ef_construction': 50, 'extend_candidates': false, 'keep_pruned_connections': false, 'layout_version': 2, 'level_multiplier': 0.36067376022224085, 'm_max': 16, 'm_max0': 32, 'm_neighbours': 16, 'vec_dim': 4, 'vec_fields': [5]}]
 ['by_text',  'fts',    ['memory:by_text'],  {'extractor': 'text', 'tokenizer': {'args': [], 'name': 'Simple'}, 'tokenizer_filters': [{'args': [], 'name': 'Lowercase'}]}]
 ['dedup',    'lsh',    ['memory:dedup', 'memory:dedup:inv'], {'extractor': 'text', 'n_bands': 20, 'n_gram': 1, 'n_rows_in_band': 10, 'num_perm': 200, 'threshold': 0.7, 'tokenizer': {'args': [], 'name': 'Simple'}, 'tokenizer_filters': [{'args': [], 'name': 'Lowercase'}]}]
 ```
@@ -414,6 +421,10 @@ was rebuilt from. Reach for it in these situations:
 - **After a bulk load.** `import_relations` and `import_from_backup` do not
   maintain these indexes — that is what makes them fast — so rows they load stay
   invisible to vector, text and similarity search until a rebuild.
+- **To move an HNSW index to layout v2** (mnestic 0.21.0). `::reindex` always
+  rebuilds HNSW indexes in the packed v2 layout, which 0.20.0 and earlier cannot
+  read; skip it on a database an older engine must still use. See
+  [HNSW layout v2](/docs/proximity-search#hnsw-layout-v2-0210).
 - **After any drift**, whatever the cause.
 
 Each index is rebuilt against its **own stored manifest**, not a config
@@ -476,6 +487,13 @@ ring. Clear it explicitly with a separate system operation:
   `::index create` command. `storage.relation_id_collision` is recorded at open
   for each storage ID shared by more than one relation; such relations read and
   write one key range, so removing any of them deletes the rows of all of them.
+</Callout>
+
+<Callout type="fork">
+  **0.21.0:** `fts.missing_lookup_row` counts ranked full-text hits that had no
+  row in the relation named by the search's `lookup:` option; the hits are
+  skipped. See
+  [Filtering through another relation](/docs/proximity-search#filtering-through-another-relation-0210).
 </Callout>
 
 ## Monitor and kill

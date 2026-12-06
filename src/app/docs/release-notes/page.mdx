@@ -1,7 +1,7 @@
 export const metadata = {
   title: "Release history",
   description:
-    "mnestic fork release notes (0.8.0–0.20.0) and pointers to the upstream CozoDB release history.",
+    "mnestic fork release notes (0.8.0–0.21.0) and pointers to the upstream CozoDB release history.",
 };
 
 # Release history
@@ -9,6 +9,129 @@ export const metadata = {
 This page summarizes the **mnestic fork** releases. The authoritative,
 fully-detailed log lives in
 [`CHANGELOG-FORK.md`](https://github.com/shuruheel/mnestic/blob/main/CHANGELOG-FORK.md).
+
+## 0.21.0
+
+**2026-12-06 — a packed HNSW layout that halves insert cost, top-k full-text
+ranking, full-text filters through a second relation, keyed joins on temporal
+relations, and persisted BM25 totals on by default.**
+No storage version change; existing databases open without migration.
+**mnestic-rocks moves to 0.1.15.**
+
+| Measurement | Before | After |
+|---|---:|---:|
+| HNSW insert per row, 384-dim, 100-row statements, layout v1 → v2 | 2.86 ms | 1.39 ms |
+| HNSW insert per row, 1,536-dim, transaction-time relation, v1 → v2 | 4.81 ms | 2.62 ms |
+| Commit lock held per 100-row transaction-time commit, 1,536-dim, v1 → v2 | 171 ms | 52 ms |
+| Full-text top-100, 6-term `OR` query, 400k documents, median | 33–40 ms | 16 ms |
+| Full-text p99 under 20 writes/s, 400k chunks, persisted totals off → on | 3,364 ms | 51 ms |
+| Space-scoped search joining a 160k-row transaction-time relation on its key | 255 ms | 18 ms |
+
+The HNSW rows compare the two layouts on the same build (20,000 clustered vectors,
+`m: 16`, `ef_construction: 50`, RocksDB, mean of two seeds). The full-text rows come
+from `examples/fts_topk.rs` and the hybrid-recall benchmark's mixed phase; the join
+is MindGraph's own query. Recall@10 is unchanged within run-to-run noise.
+
+<Callout type="warning">
+  **Before upgrading.** 0.20.0 and earlier cannot read the new HNSW layout: on a
+  relation with a v2 index, their vector searches and writes fail with
+  `eval::corrupt_value_blob`. The data is intact and 0.21.0 reads it normally; do
+  not follow that error's advice to run `::repair_corrupt`, which would delete the
+  index rows. Existing indexes stay v1 until you run `::reindex`. To keep a
+  database usable by an older engine, create its HNSW indexes with `layout: 1` and
+  do not reindex. Some results also change: full-text ties at equal score rank by
+  ascending document key, HNSW distances on `f32` vectors can differ in their last
+  bits, `true` followed by whitespace now evaluates to `true`, and an `:as_of` join
+  on a temporal relation's key counts the rows it finds against the 200,000-row
+  history scan limit.
+</Callout>
+
+### HNSW
+
+- **Packed adjacency layout (v2) for new indexes.** Layout v1 stores one row per
+  directed edge, so reading a vertex's neighbours takes an iterator seek and a
+  decode per edge. Layout v2 stores each vertex's out-neighbours on a layer as one
+  packed row with their distances, plus a reverse-edge row per link, so a
+  neighbour read is one point lookup. `::hnsw create` builds v2 on plain and
+  transaction-time relations; `layout: 1` or `layout: 2` chooses explicitly, and
+  `MNESTIC_HNSW_LAYOUT_V2=0` makes v1 the default for a process. `::indices`
+  reports each index's `layout_version`, and `::reindex` rebuilds a relation's
+  HNSW indexes as v2 in one transaction. Inserts cost 39–51% less, the commit lock
+  of a transaction-time commit is held 64–70% less, and a 384-dim query at
+  `ef: 32` takes 1.12 ms instead of 1.78 ms.
+- **The index stays readable as a graph relation.** Reads of the index relation
+  return the same row shape on either layout. On v2 the rows are the live directed
+  links only: `ignore_link` is always `false`, and a link appears in one direction
+  unless both vertices keep it. See
+  [The index as a graph relation](/docs/proximity-search#the-index-as-a-graph-relation).
+- **A new vertex selects `m` links on layer 0, not `2m`.** The layer-0 cap stays at
+  `2m`, so later back-links fill the headroom instead of forcing a shrink of the
+  neighbour they land on. Existing graphs keep their degrees until their vectors
+  are re-inserted.
+- **Cheaper inserts.** Every HNSW distance uses one eight-accumulator kernel, and
+  `f32` vectors are summed in `f32`, so distances can differ in their last bits (a
+  vector's distance to itself stays exactly 0). Reads inside a write transaction
+  are batched into one RocksDB `MultiGet`, and adjacency scans no longer copy each
+  edge row. Together these cut an insert by about 7% at 384 dimensions and 18% at
+  1,536.
+
+### Full-text search
+
+- **Top-k ranking for plain terms.** A query of one term, or of terms joined by
+  `OR`, with no spans and no `filter:`, streams each term's postings without
+  copying, merges them in key order and keeps the best `k` in a heap. Scores are
+  bit-identical to the exhaustive path, which other query shapes still use. Ties
+  at equal score now rank by ascending document key on every path, so results are
+  deterministic.
+- **Filters through a second relation.** `lookup:` names a stored relation with
+  the same logical key as the indexed one, and `lookup_bind:` lists its columns to
+  bind for `filter:`, so ranked hits can be filtered on data held elsewhere.
+  Plain-term searches read matching rows best first and widen once over the
+  retained postings when too few pass. A hit with no lookup row is skipped and
+  recorded as an `fts.missing_lookup_row` warning. See
+  [Filtering through another relation](/docs/proximity-search#filtering-through-another-relation-0210).
+- **Persisted BM25 totals are on by default for RocksDB.** `new_cozo_rocksdb`,
+  `new_cozo_rocksdb_with_memory` and `DbInstance::new("rocksdb", …)` enable them,
+  and the engine seeds and folds them itself after a script ends, so a search that
+  overlaps a write no longer rescans the index. Opt out with
+  `{"persisted_fts_stats": false}` in the RocksDB options or
+  `new_cozo_rocksdb_without_fts_stats`; `Db::set_fts_stats_upkeep(false)` leaves
+  seeding and folding to the host. Python gains `enable_persisted_fts_stats()` and
+  `seed_fts_stats()`. See
+  [Persisted FTS statistics](/docs/proximity-search#persisted-fts-statistics-0193).
+
+### Queries and storage
+
+- **Keyed joins on temporal relations.** A join that binds a validity,
+  transaction-time or bitemporal relation's whole key plus a value column now
+  seeks the key and checks the remaining pairs on the resolved row, instead of
+  materializing the relation. `::explain` labels it `stored_vld_point_join`,
+  `stored_history_point_join` or `stored_bt_point_join`. Under `:as_of`, the
+  200,000-row history scan limit counts the rows these joins find, so a query over
+  a larger relation that needs few keys now succeeds, and one whose left side
+  matches more than 200,000 rows fails with `query::as_of_scan_limit`.
+- **RocksDB block cache shards are at least 16 MiB** (mnestic-rocks 0.1.15), so an
+  SST's Bloom filter is no longer larger than its shard and reread on every point
+  lookup. One-pass index builds read without filling the block cache, and batched
+  current-row lookups on transaction-time relations share one iterator.
+
+### Fixed
+
+- **`true` followed by whitespace evaluated as `false`.** Since 0.8.0 the literal
+  `true` followed by a space, tab or newline compared unequal to `true`, in a
+  binding, a filter, a list, a function argument or a fixed-rule option such as
+  `keep_pruned_connections: true }`. A `true` followed directly by `,`, `)`, `]` or
+  the end of the script was unaffected.
+- **FTS `candidates` on a transaction-time relation take the logical key.** Every
+  bare key was refused, and no list could match a posting.
+- **SST ingest no longer leaves empty `idx_build_*.sst` staging files** beside the
+  RocksDB data directory. Files left by earlier versions are not swept.
+
+### API
+
+- `cozo::parse::sys::HnswIndexConfig` has a new public field,
+  `layout_version: Option<u8>`. Code that builds the struct with a literal must
+  add it.
 
 ## 0.20.0
 
