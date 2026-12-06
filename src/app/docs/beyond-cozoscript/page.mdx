@@ -794,7 +794,9 @@ the database, and you should only specify the key part of the rows. As for
   transaction-time value is engine-assigned and cannot be imported: supplying
   the tt column is an error, `-`-prefixed deletes are rejected (use `:rm`),
   and the whole import is stamped as one belief event. See
-  [Time travel](/docs/time-travel).
+  [Time travel](/docs/time-travel). To move a relation's full history, use the
+  Rust `export_txtime_state` and `import_relations_with_history` (mnestic 0.20.0),
+  which restore every row version into empty, schema-matched relations.
 </Callout>
 
 ### `backup(self, path)`
@@ -850,9 +852,12 @@ more memory-efficient than `import_relations`.
   after importing with [`::reindex`](/docs/system-ops#reindex-rel_name). Until
   mnestic 0.12.1 it stranded those indices **silently**: a restored backup
   returned nothing from hybrid retrieval, with no signal anywhere. It now warns,
-  as `import_relations` already did. Relations with a `TxTime` column cannot be
-  imported from a backup at all, because their rows carry the source store's
-  commit clock; restore the full store instead.
+  as `import_relations` already did. Since mnestic 0.20.0, a relation with a
+  `TxTime` column can be imported from a backup only into an empty target with a
+  matching schema: the raw history and its `gc_floor` are copied, the commit
+  clock advances past the imported rows, and a non-empty target is rejected with
+  `tx::history_import_non_empty`. Before 0.20.0 such relations were rejected
+  outright.
 </Callout>
 
 ## The Python binding

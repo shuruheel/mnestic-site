@@ -1004,14 +1004,33 @@ The user asks the agent to forget the tabs-versus-spaces argument entirely:
 
 ### Restrictions and overhead
 
-- **No secondary, FTS, HNSW, or LSH indexes, no triggers, no callbacks, and
-  no `:returning`** on `TxTime` relations — all loud errors. Statement-time
-  index maintenance is structurally incompatible with buffered commit-time
-  stamping.
-- **Export/import does not round-trip `TxTime` relations.** Bulk
-  `import_relations` stamps one fresh tt per batch (a bulk import is one
-  belief event) and rejects tt columns in payloads; `import_from_backup` is
-  rejected for them outright. Use backup/restore, which preserves tt bytes
+- **Indexes, triggers and graph projections on tt-only relations (mnestic
+  0.20.0).** A relation with a `TxTime` column and no `Validity` column can
+  carry secondary, FTS, HNSW and LSH indexes, `on put` and `on rm` triggers,
+  and cached graph projections. They hold each key's current belief and are
+  updated in the same commit as the base rows. Index and catalog DDL must run
+  as its own statement; `tt` cannot appear in indexed fields, extractors or
+  filters (`eval::txtime_index_column`); `::evict` on an indexed relation
+  removes at most 1,000 logical keys per command. `on replace` triggers are
+  rejected, and a trigger cannot write to a `TxTime` relation
+  (`eval::txtime_trigger_nested_tt_write`).
+- **Historical reads bypass indexes.** Under `:as_of` or `@ (tt: ...)`, reads
+  scan history instead of using an index and fail with
+  `query::as_of_scan_limit` past 200,000 rows. Vector search is served by this
+  exact scan (`hnsw_history_scan` in `::explain`); historical FTS and LSH
+  search fail with `search::as_of_unsupported`. A `graph: <name>` query under
+  `:as_of` builds a temporary projection over historical beliefs within the
+  same bound.
+- **Bitemporal relations** (`Validity` and `TxTime`) reject secondary, FTS,
+  HNSW and LSH indexes, triggers, and use as a graph projection source.
+- **No callbacks and no `:returning`** on any `TxTime` relation — a loud error.
+- **Ordinary import does not carry history.** Bulk `import_relations` stamps
+  one fresh tt per batch (a bulk import is one belief event) and rejects tt
+  columns in payloads. To move history, use `export_txtime_state` and
+  `import_relations_with_history` (mnestic 0.20.0), which restore every row
+  version into empty relations with matching schemas and advance the commit
+  clock; `import_from_backup` accepts empty, schema-matched `TxTime` relations
+  on the same terms. Backup/restore of the whole store preserves tt bytes
   verbatim and re-seeds the commit clock.
 - **Temporary (`_`-prefixed) relations cannot declare `TxTime`** — they live
   inside one transaction and have no commit clock.

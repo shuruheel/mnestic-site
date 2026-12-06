@@ -415,7 +415,7 @@ export default function Home() {
         <section className="relative grid grid-cols-1 gap-12 pt-20 pb-24 lg:grid-cols-[1.05fr_0.95fr] lg:gap-10 lg:pt-28">
           <div>
             <p className="rise mb-7 font-mono text-[0.75rem] text-[var(--color-paper-dim)]" style={{ animationDelay: "0s" }}>
-              a maintained fork of CozoDB · v0.19.4
+              a maintained fork of CozoDB · v0.20.0
             </p>
 
             <h1
@@ -473,8 +473,8 @@ export default function Home() {
         <section className="grid grid-cols-1 gap-8 py-16 md:grid-cols-[auto_1fr] md:gap-14">
           <p className="label pt-1">Why a fork</p>
           <p className="max-w-3xl font-serif text-2xl leading-snug text-[var(--color-paper-dim)] md:text-[1.7rem]">
-            CozoDB has had no release since <span className="text-[var(--color-paper)]">December 2024</span>. We
-            forked it under the same MPL-2.0 license to keep it maintained and to tune it for agent memory. Every
+            CozoDB&apos;s last release was in <span className="text-[var(--color-paper)]">December 2023</span>, and
+            its last commit in December 2024. We forked it under the same MPL-2.0 license to keep it maintained and to tune it for agent memory. Every
             change from upstream is documented, and every original copyright is kept.
           </p>
         </section>
@@ -586,6 +586,7 @@ export default function Home() {
                 "Transaction time is set by the engine, never by the caller, so history cannot be backdated.",
                 "::history, ::history_gc and ::evict manage the record; garbage collection keeps as-of reads exact.",
                 "Opt-in per relation. Current-value reads run within about 4–12% of a plain relation.",
+                "Full-text, vector, and B-tree indexes cover the current belief, and vector search can read as of a past commit.",
               ].map((li) => (
                 <li key={li} className="flex gap-3 text-sm text-[var(--color-paper-dim)]">
                   <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--color-synapse)]" />
@@ -717,7 +718,7 @@ export default function Home() {
 cargo add mnestic
 
 # or, with RocksDB storage:
-# mnestic = { version = "0.19", features = ["storage-rocksdb"] }`}
+# mnestic = { version = "0.20", features = ["storage-rocksdb"] }`}
               />
               <Code
                 lang="rust"

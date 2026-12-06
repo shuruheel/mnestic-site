@@ -28,6 +28,21 @@ The version was bumped to **0.8.0** to mark the fork's identity rather than
 
 ## Highlights by release
 
+### 0.20.0 — search, triggers and graph projections on transaction-time relations
+
+A relation with a `TxTime` column and no `Validity` column can carry FTS, HNSW,
+LSH and B-tree indexes that hold each key's current belief, updated in the same
+commit as the base rows. Under `:as_of`, vector search scans historical beliefs
+exactly, up to 200,000 rows; historical FTS and LSH search fail with
+`search::as_of_unsupported`. These relations also accept `on put` and `on rm`
+triggers and serve as cached graph projection sources, and their full history can
+be exported and imported. Outside transaction time: keyed point lookups for fully
+bound joins, native parallel `hybrid_search`, a `query.missing_index` warning, less
+CPU per HNSW and full-text query, and RocksDB builds on GCC 15. No storage version
+change; mnestic-rocks moves to 0.1.14.
+
+→ [Time travel](/docs/time-travel#restrictions-and-overhead) · [Release notes](/docs/release-notes#0200)
+
 ### 0.19.4 — a stale index entry no longer fails the search
 
 A full-text search reads the row of every ranked hit, and a posting whose row
