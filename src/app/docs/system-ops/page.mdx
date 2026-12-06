@@ -118,7 +118,11 @@ example, shows the plan without the greedy join reorder.
   Since mnestic 0.10.5, the plan `::explain` shows reflects the deterministic
   [greedy join reorder](/docs/fork/join-reorder) (a residual Cartesian product
   is annotated `(cartesian)`), and an eligible `count()`-over-join carries a
-  [factorization advisory](/docs/fork/factorized-counting).
+  [factorization advisory](/docs/fork/factorized-counting). Since 0.20.0, a join
+  against a stored relation that binds columns no primary-key prefix or secondary
+  index covers adds a `missing_index_advisory` row suggesting an `::index create`
+  command; running the query records the same advice as a `query.missing_index`
+  warning (see [Warnings](#warnings)).
 </Callout>
 
 ## Managing stored relations
@@ -223,6 +227,15 @@ kind); the full contract is explained in
 on put { ?[id, name] := _new[id, name, kind] :put entity_log { id => name } }
 ```
 
+<Callout type="fork">
+  Since mnestic 0.20.0, `on put` and `on rm` triggers can be set on a tt-only
+  relation (a `TxTime` column, no `Validity`). They run after the base commit, so
+  `_new` and `_old` show the change of belief for the logical key. `on replace`,
+  triggers on bitemporal relations, and trigger scripts that write to any `TxTime`
+  relation (`eval::txtime_trigger_nested_tt_write`) are rejected. On a `TxTime`
+  relation `::set_triggers` must run as its own statement.
+</Callout>
+
 ### `::show_triggers <REL_NAME>`
 
 Display the triggers associated with the stored relation `<REL_NAME>` — one
@@ -251,6 +264,16 @@ All four index kinds share the same op shape: `::<kind> create
 <REL_NAME>:<INDEX_NAME>` to drop. Index relations appear in `::relations`
 under the name `<REL_NAME>:<INDEX_NAME>`, with `index` in the access-level
 column.
+
+<Callout type="fork">
+  Since mnestic 0.20.0, all four index kinds can be created on a tt-only relation
+  (a `TxTime` column, no `Validity`); bitemporal relations still reject them. The
+  index holds each key's current belief and is updated in the same commit as the
+  base rows. The create or drop must run as its own statement, and `tt` cannot
+  appear in indexed fields, extractors or filters (`eval::txtime_index_column`).
+  Historical reads bypass the index; see
+  [Time travel](/docs/time-travel#restrictions-and-overhead).
+</Callout>
 
 ### `::index create` / `::index drop`
 
@@ -447,6 +470,14 @@ ring. Clear it explicitly with a separate system operation:
   other structured diagnostics remain available.
 </Callout>
 
+<Callout type="fork">
+  **0.20.0:** two codes join the ring. `query.missing_index` names a join that
+  binds columns no primary-key prefix or secondary index covers and suggests the
+  `::index create` command. `storage.relation_id_collision` is recorded at open
+  for each storage ID shared by more than one relation; such relations read and
+  write one key range, so removing any of them deletes the rows of all of them.
+</Callout>
+
 ## Monitor and kill
 
 ### `::running`
@@ -502,8 +533,12 @@ restart.
 
 Registers a projection. `nodes` is optional; both source names may be written
 bare or quoted. The relations must exist and `edges` must have arity of at
-least two. Index relations, temporary relations, and relations with a `TxTime`
-column cannot be sources.
+least two. Index relations, temporary relations, and bitemporal relations
+(`Validity` and `TxTime`) cannot be sources. Since mnestic 0.20.0 a tt-only
+relation (a `TxTime` column, no `Validity`) can be: the projection follows its
+current asserted beliefs, the source arity check excludes the `tt` column, and a
+`graph:` query under `:as_of` builds a temporary projection over historical
+beliefs instead of using the cached one.
 
 Nothing is built at create time. Adjacencies materialize on first use, one per
 `(direction, weighted)` combination actually requested.

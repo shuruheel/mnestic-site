@@ -83,12 +83,20 @@ mnestic inherits CozoDB's storage backends. Select them with Cargo features:
 
 ```toml
 # Cargo.toml — enable the RocksDB backend
-mnestic = { version = "0.19.0", features = ["storage-rocksdb"] }
+mnestic = { version = "0.20.0", features = ["storage-rocksdb"] }
 ```
 
 <Callout type="note">
   RocksDB compiles a C++ dependency, so the first build is slow. The in-memory
   and SQLite backends need no native toolchain.
+</Callout>
+
+<Callout type="fork">
+  Specific to mnestic 0.20.0 (via **mnestic-rocks 0.1.14**). The RocksDB backend
+  builds with GCC 15 and later (Ubuntu 26.04, Fedora 42); earlier releases failed
+  with `'uint64_t' has not been declared`. When no RocksDB options file is
+  supplied, the engine sets a 128 MiB block cache, filled on demand. Upgrading from
+  0.19 needs no migration.
 </Callout>
 
 <Callout type="fork">
@@ -108,7 +116,7 @@ mnestic = { version = "0.19.0", features = ["storage-rocksdb"] }
   Rust's off-by-default `columnar-io` feature:
 
   ```toml
-  mnestic = { version = "0.19.0", features = ["columnar-io"] }
+  mnestic = { version = "0.20.0", features = ["columnar-io"] }
   ```
 
   Published Python wheels and source distributions include this support, so

@@ -1,7 +1,7 @@
 export const metadata = {
   title: "Release history",
   description:
-    "mnestic fork release notes (0.8.0–0.19.4) and pointers to the upstream CozoDB release history.",
+    "mnestic fork release notes (0.8.0–0.20.0) and pointers to the upstream CozoDB release history.",
 };
 
 # Release history
@@ -9,6 +9,123 @@ export const metadata = {
 This page summarizes the **mnestic fork** releases. The authoritative,
 fully-detailed log lives in
 [`CHANGELOG-FORK.md`](https://github.com/shuruheel/mnestic/blob/main/CHANGELOG-FORK.md).
+
+## 0.20.0
+
+**2026-11-22 — search indexes, triggers and graph projections on transaction-time
+relations, history-preserving export and import, faster HNSW and full-text queries,
+and two new warnings.**
+No storage version change; existing databases open without migration.
+**mnestic-rocks moves to 0.1.14** for the GCC 15 build fix.
+
+### Transaction-time relations
+
+These changes apply to tt-only relations: a `TxTime` column and no `Validity`
+column. Bitemporal relations still reject indexes, triggers and graph projections.
+
+- **Current-belief search indexes.** `::fts create`, `::hnsw create` and
+  `::lsh create` work on tt-only relations. An index holds the current belief of
+  each logical key; corrections, retractions, imports and evictions update it in
+  the same commit as the base rows. On RocksDB a build or rebuild runs in a private
+  generation from a pinned snapshot and catches up on writes committed during the
+  build before it attaches; a failed rebuild keeps the attached generation. Memory
+  and SQLite build inside their single-writer transaction. Historical base reads
+  still work; historical FTS and LSH search fail with `search::as_of_unsupported`.
+- **`:as_of` vector search.** A vector search under `:as_of` scans historical
+  beliefs exactly, up to 200,000 rows, and applies index filters, query filters,
+  `radius`, the `::history_gc` floor, deadlines and cancellation. Past the bound it
+  fails with `query::as_of_scan_limit`; it never falls back to the current HNSW
+  graph. `::explain` labels the step `hnsw_history_scan`.
+- **B-tree secondary indexes.** `::index create` and `::index drop` work on tt-only
+  relations and move with `::rename`. Index keys omit `tt` (naming it fails with
+  `eval::txtime_index_column`) and track current asserted beliefs. Current reads
+  use the index; historical reads (`:as_of`, `@ (tt: ...)`) bypass it and fail past
+  the same 200,000-row bound.
+- **Triggers.** `::set_triggers` accepts `on put` and `on rm` on tt-only relations.
+  Trigger scripts run after the base commit, inside the commit section, so `_new`
+  and `_old` show the change of belief for the logical key. `on replace` stays
+  rejected, and a trigger that writes to any transaction-time relation fails with
+  `eval::txtime_trigger_nested_tt_write`. Bulk `import_relations` does not fire
+  triggers. `:returning` and event callbacks remain unsupported on `TxTime`
+  relations.
+- **Cached graph projections.** `::graph create` accepts tt-only relations as
+  sources, and the projection follows current asserted beliefs through writes,
+  retractions, imports and `::evict`. A `graph: <name>` query under `:as_of` leaves
+  the cached projection untouched and builds a temporary one over historical
+  beliefs, subject to `:mem_limit`, the `::history_gc` floor and the 200,000-row
+  bound.
+- **History-preserving export, import and backup.** In the Rust API,
+  `Db::export_txtime_state` returns a `TxTimeExportBundle`: the commit-clock
+  high-water mark, each relation's schema and `gc_floor`, and every row version
+  including retractions, with a JSON round trip. `Db::import_relations_with_history` restores a bundle into empty
+  relations with matching schemas, rebuilds their B-tree indexes and advances the
+  commit clock without firing triggers. It rejects a non-empty target with
+  `tx::history_import_non_empty` and a schema mismatch with
+  `tx::import_schema_mismatch`, and it lists search indexes that need `::reindex`
+  in `indexes_needing_reindex` and an `import.stranded_indexes` warning.
+  `import_from_backup` now accepts empty, schema-matched `TxTime` relations on the
+  same terms. Ordinary `import_relations` still rejects `tt` columns.
+- **Limits.** Index and catalog DDL on a `TxTime` relation must run as its own
+  statement, and `tt` cannot appear in indexed fields, extractors or filters.
+  `::evict` on an indexed relation removes at most 1,000 logical keys per command.
+  Search on bitemporal relations is deferred.
+
+See [Time travel → Restrictions and overhead](/docs/time-travel#restrictions-and-overhead).
+
+### Query speed
+
+- **Row decoding.** Decoding a stored row formatted its key for an error message
+  even when decoding succeeded. The formatting now happens only on error, which
+  removed 43.5% of sampled FTS query CPU and 5.5% of sampled HNSW query CPU.
+- **HNSW queries.** When no RocksDB `options` file is supplied, the engine sets a
+  128 MiB block cache, filled on demand, so SST Bloom filter blocks stay in memory
+  instead of being reread and checksummed on every prefix seek (37.3% of sampled
+  HNSW CPU). Neighbour expansion skips decoding edge payloads it does not use, the
+  query norm is computed once, and the final top-`k` rows are read in one batch.
+- **Full-text queries.** Queries without positions or spans read postings without
+  allocating, `OR` queries add every term's score into one map, and the top-`k`
+  rows are read in one batch. Dangling postings are still skipped with a warning.
+- **Planner keyed access.** A trailing equality on a stored-relation column now
+  binds before the read, so a primary or secondary index can seek without changing
+  the join order. A join that binds every primary-key column uses a point lookup
+  even when other joined value columns are not adjacent (`stored_point_join`), and
+  a negation on a full key plus values uses keyed lookups (`stored_neg_point_join`).
+  Existing plan shapes are unchanged.
+- **Native parallel `hybrid_search`.** When a query has no `extra_lists`, `mmr`,
+  budgeted (`max_nodes`) graph legs or temporal relations, `Db::hybrid_search` runs
+  the HNSW, FTS and graph legs directly against one read snapshot, in parallel
+  when the `rayon` feature is on, and fuses them with the same RRF arithmetic as
+  `hybrid_search_script`. `GraphLeg` gains `target_relation` (with
+  `target_node_col` and `target_id_col`), which maps reached nodes, seeds included,
+  to target items such as chunks through a mention relation, and `limit`, which
+  caps the leg's list before fusion. Both are in Rust and Python; with them unset,
+  `hybrid_search_script` output is byte-identical. See
+  [Hybrid retrieval](/docs/fork/hybrid-retrieval).
+
+### Diagnostics
+
+- **`query.missing_index`.** A join against a stored relation that binds columns
+  no primary-key prefix or secondary index covers adds a `missing_index_advisory`
+  row to `::explain` and records a `query.missing_index` warning (log, `::warnings`,
+  `Db::recent_warnings`) that suggests an `::index create` command.
+- **`storage.relation_id_collision`.** When relations share a storage ID, opening
+  the store now records one warning per shared ID in `::warnings` and
+  `Db::recent_warnings`; before, it was only logged. Relations that share an ID read
+  and write one key range: each returns the others' rows, and removing any of them
+  (`::remove`, an index drop, `::repair_corrupt`) deletes the rows of all of them.
+  Stores restored by a build before 0.13.0 can hold such IDs.
+
+### Fixed
+
+- **The RocksDB backend builds with GCC 15 and later (mnestic-rocks 0.1.14).** The
+  vendored RocksDB 8.8 uses `uint64_t` in two headers that do not include
+  `<cstdint>`, so builds on GCC 15 (Ubuntu 26.04, Fedora 42) failed with
+  `'uint64_t' has not been declared`. The build script now includes `<cstdint>` in
+  every C++ translation unit on non-MSVC targets.
+- **Maintenance under sustained writes.** Maintenance requests queue fairly, and an
+  expired request is cancelled without stranding the requests behind it. Relation
+  guards are taken in a fixed order, and writers that hold native locks finish
+  before maintenance takes its guards.
 
 ## 0.19.4
 

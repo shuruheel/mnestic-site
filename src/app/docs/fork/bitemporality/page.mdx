@@ -267,10 +267,16 @@ deepest corrected cells. That is a recorded trade-off: the two-level walk
 probes both the assert and retract runs of every version, where a
 single-axis scan needs one probe.
 
-The restrictions are loud errors, not silent degradation: no secondary, FTS,
-HNSW, or LSH indexes, no triggers, callbacks, or `:returning` on `TxTime`
-relations; export/import does not round-trip them (backup/restore does, and
-re-seeds the clock); and writes are invisible to later reads in the same
+The restrictions are loud errors, not silent degradation. Since mnestic 0.20.0,
+tt-only relations (no `Validity` column) can carry secondary, FTS, HNSW and LSH
+indexes, `on put` / `on rm` triggers and cached graph projections, all holding
+the current belief; historical FTS and LSH search fail with
+`search::as_of_unsupported`, and `:as_of` vector search is a bounded exact scan.
+Bitemporal relations still reject indexes, triggers and projections. No `TxTime`
+relation supports callbacks or `:returning`. Ordinary `import_relations` does
+not carry history; `export_txtime_state` and `import_relations_with_history`
+(0.20.0) do, as does backup/restore of the whole store. Writes are invisible to
+later reads in the same
 transaction, because a transaction is one belief event and does not query
 its own half-formed belief. The full list:
 [Restrictions and overhead](/docs/time-travel#restrictions-and-overhead).

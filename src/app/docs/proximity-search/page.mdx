@@ -119,8 +119,10 @@ function when you want to be explicit.
   index is rebuilt with [`::reindex`](/docs/system-ops#reindex-rel_name)
   (mnestic 0.12.1). Both paths log a warning when this happens — `import_relations`
   since mnestic 0.10.5, `import_from_backup` since 0.12.1, where it was silent.
-  Separately, none of the proximity indices can be created on a bitemporal
-  `TxTime` relation (see [Time travel](/docs/time-travel)).
+  Separately, proximity indices on a `TxTime` relation are supported only when
+  the relation has no `Validity` column (mnestic 0.20.0); they search the current
+  belief, and historical FTS and LSH search fail with `search::as_of_unsupported`
+  (see [Time travel](/docs/time-travel#restrictions-and-overhead)).
 </Callout>
 
 <Callout type="warning">

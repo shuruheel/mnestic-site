@@ -140,6 +140,25 @@ GraphLeg {
   (`max_hop`, `seed_from_leg`) can't silently run the leg with defaults.
 </Callout>
 
+<Callout type="fork">
+  **Specific to mnestic 0.20.0 — native parallel legs and target mapping.** When a
+  query has no `extra_lists`, `mmr`, budgeted (`max_nodes`) graph legs or temporal
+  relations, `hybrid_search` runs the HNSW, FTS and graph legs directly against one
+  read snapshot, in parallel when the `rayon` feature is on, and fuses them with the
+  same RRF arithmetic; output matches `hybrid_search_script`. `GraphLeg` gains two
+  optional settings, in Rust and in the Python dict:
+
+  - **`target_relation`** with `target_node_col` and `target_id_col` maps every
+    reached node, seeds included, to target items through a mapping relation (for
+    example an entity→chunk `mention` relation). Only mapped target ids enter the
+    fusion, scored by the minimum hop or cost of any linking node, so an edge table
+    no longer has to mix node and item ids.
+  - **`limit`** caps the leg's ranked list before fusion, like `vector_k` and
+    `fts_k`.
+
+  With both unset, `hybrid_search_script` output is byte-identical to 0.19.
+</Callout>
+
 #### Escape hatch: `extra_lists`
 
 If you need a ranked list that isn't a bounded-hop traversal, `extra_lists` takes
