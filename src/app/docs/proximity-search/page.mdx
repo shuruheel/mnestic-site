@@ -79,6 +79,8 @@ The general shape is:
     extend_candidates: false,  # default
     keep_pruned_connections: false,  # default
     layout: 2,                 # default
+    deferred_maintenance: false,  # default
+    pending_cap: 512,          # default when deferred_maintenance is true
 }
 ```
 
@@ -94,6 +96,8 @@ The general shape is:
 | `extend_candidates` | `false` | Also consider the candidates' own neighbours when selecting links. |
 | `keep_pruned_connections` | `false` | Retain some connections that the selection heuristic would discard. |
 | `layout` | `2` | On-disk graph layout: `1` (one row per directed edge) or `2` (packed adjacency, mnestic 0.21.0). See [HNSW layout v2](#hnsw-layout-v2-0210). |
+| `deferred_maintenance` | `false` | Put new rows in a pending list that every search reads, and fold them into the graph later (mnestic 0.22.0). Needs layout 2; set at creation only. See [Deferred maintenance](#deferred-maintenance-0220). |
+| `pending_cap` | `512` | Most rows the pending list holds, from 1 to 4,096. Allowed only with `deferred_maintenance: true` (`pending_cap cannot be set unless deferred_maintenance is true`). |
 
 Omitting a required option is an error (`ef_construction must be set`,
 `m_neighbours must be set`), so effectively every index names its four core
@@ -251,9 +255,11 @@ maintenance window, and rebuild each indexed base relation:
 ::reindex memory
 ```
 
-Validate expected keys against exact base-row/vector queries after rebuilding.
-The package upgrade does not rebuild automatically, and increasing `ef` cannot
-reconnect a disconnected component. See [`::reindex`](/docs/system-ops#reindex-rel_name)
+Validate expected keys against exact base-row/vector queries after rebuilding,
+or, since 0.22.0, run [`::hnsw verify`](#checking-an-index-with-hnsw-verify-0220),
+which compares the index with its base relation and counts the rows search
+cannot reach. The package upgrade does not rebuild automatically, and
+increasing `ef` cannot reconnect a disconnected component. See [`::reindex`](/docs/system-ops#reindex-rel_name)
 for its locking and rollback behavior.
 
 Repair can fail with `hnsw::repair_limit` if degree or local work limits cannot
@@ -374,6 +380,218 @@ builds insert in nondeterministic order), so your exact rows will differ from
 one build to the next; the nearest-neighbour guarantees of the search atom are
 unaffected. The more abstract layers are renormalized versions of the
 proximity graph — theoretically interesting, harder to put to practical use.
+
+### Deferred maintenance (0.22.0)
+
+<Callout type="fork">Specific to mnestic 0.22.0</Callout>
+
+An HNSW insert is a graph search plus link updates, and it gets more expensive
+as the index grows. For an agent that records observations as they happen, that
+cost lands on every write. With `deferred_maintenance: true`, a new row's
+vectors go into a small pending list inside the index, written in the same
+transaction as the row, and a background worker folds them into the graph
+later:
+
+```prolog
+:create observation { id: String => text: String, v: <F32; 4> }
+```
+
+```prolog
+::hnsw create observation:near {
+    dim: 4,
+    dtype: F32,
+    fields: [v],
+    distance: Cosine,
+    m: 16,
+    ef_construction: 50,
+    deferred_maintenance: true,
+    pending_cap: 256,
+}
+```
+
+```prolog
+?[id, text, v] <- [
+    ['o1', 'search-service p99 hit 2.1 s during compaction', [0.6, 0.1, 0.8, 0.1]],
+    ['o2', 'Maya asked for smaller pull requests again',     [0.1, 0.9, 0.1, 0.1]],
+]
+:put observation { id => text, v }
+```
+
+Every search scores each pending row exactly and merges it with the graph's
+candidates, so a committed row is found by the next search whether or not it
+has been folded in yet:
+
+```prolog
+?[id, d] := ~observation:near{ id |
+        query: q,
+        k: 2,
+        ef: 50,
+        bind_distance: dist,
+    }, q = vec([0.7, 0.1, 0.6, 0.1]), d = round(dist * 1000) / 1000
+
+:order d
+```
+
+```
+['o1', 0.023]
+['o2', 0.731]
+```
+
+That includes the transaction's own writes: a search later in the same
+multi-statement script sees a row an earlier statement put.
+
+```prolog
+{
+    ?[id, text, v] <- [['o3', 'Compaction finished at 03:40', [0.7, 0.1, 0.6, 0.1]]]
+    :put observation { id => text, v }
+}
+{
+    ?[id, d] := ~observation:near{ id |
+            query: q,
+            k: 1,
+            ef: 50,
+            bind_distance: dist,
+        }, q = vec([0.7, 0.1, 0.6, 0.1]), d = round(dist * 1000) / 1000
+}
+```
+
+```
+['o3', 0.0]
+```
+
+On RocksDB with 384-dimensional vectors (`m: 16`, `ef_construction: 50`,
+`pending_cap: 512`, release build, the background worker running), single-row
+scripts measured these medians:
+
+| Rows in the index | Operation | Synchronous | Deferred |
+| --- | --- | ---: | ---: |
+| 40,000 | insert a new key | 2.68 ms | 0.31 ms |
+| 40,000 | replace a row's vector | 3.36 ms | 1.07 ms |
+| 400,000 | insert a new key | 15.5 ms | 0.50 ms |
+| 400,000 | replace a row's vector | 18.0 ms | 2.88 ms |
+
+Deletes cost the same either way. Under a sustained 20 writes a second at
+400,000 rows, the slowest write took 19.9 ms and the worker kept the pending
+list at about one row.
+
+What the option changes, and what it does not:
+
+- **Only inserts are deferred.** Deleting a row that is in the graph, or a row
+  that stops passing the index's `filter`, removes it from the graph at once,
+  at the cost of a delete today. Replacing a row's vectors removes the old ones
+  at once and defers the new ones. Changing or deleting a row that is still
+  pending only rewrites or deletes its pending entry.
+- **`pending_cap` bounds the list.** When it is full, a write inserts into the
+  graph itself, as without the option. Results never change, only the cost of
+  that write. Every search scores every pending row, so a larger cap also costs
+  search time.
+- **Draining.** One worker thread per database starts the first time a
+  deferred index has pending rows and stops when the database is dropped. It
+  works in short transactions of at most 32 rows (16 on a `TxTime` relation)
+  and about 20 ms, so a writer waits for at most one of them and no script pays
+  for a drain. A drain that fails is logged and that index is left alone for
+  30 seconds. Hosts can take draining over with
+  [`set_hnsw_deferred_upkeep` and `drain_hnsw_pending`](/docs/beyond-cozoscript#deferred-hnsw-upkeep-0220).
+  Without a worker (wasm32, or a Rust `Db` built with `Db::new` directly), the
+  drain runs after scripts on the calling thread once the list is half full.
+- **Inspecting and rebuilding.** [`::indices`](/docs/system-ops#indices-rel_name)
+  reports `deferred_maintenance` and `pending_cap`. `::reindex` keeps both and
+  empties the list, since a rebuild puts every row in the graph.
+  [`::hnsw verify`](#checking-an-index-with-hnsw-verify-0220) checks the list
+  along with the graph.
+- **Set at creation only, on layout 2.** `layout: 1` with the option fails with
+  `deferred_maintenance requires HNSW layout v2`, and `pending_cap` without it
+  is an error:
+
+```prolog
+::hnsw create observation:other {
+    dim: 4,
+    fields: [v],
+    m: 16,
+    ef_construction: 50,
+    pending_cap: 256,
+}
+```
+
+```
+pending_cap cannot be set unless deferred_maintenance is true
+```
+
+<Callout type="note">
+  The write-side numbers above are measured. Query latency with a full pending
+  list under writes, and recall against synchronous maintenance, have not been
+  measured yet, which is one reason the option is off by default. If search
+  latency matters more than insert latency in your workload, measure both
+  settings, or keep `pending_cap` small.
+</Callout>
+
+<Callout type="warning">
+  **0.21.0 and earlier cannot open a deferred index.** It is stored as HNSW
+  layout 3, which they refuse with "unsupported HNSW layout version 3; upgrade
+  mnestic". Before going back to an older engine, drain the pending list
+  (`drain_hnsw_pending(None)` from Rust) and drop every deferred index, or
+  recreate it without the option. Indexes created without it are stored
+  exactly as before.
+</Callout>
+
+### Checking an index with `::hnsw verify` (0.22.0)
+
+<Callout type="fork">Specific to mnestic 0.22.0</Callout>
+
+An index can drift from its base relation without any query failing: a bulk
+load that bypasses it, damage on disk, a bug in an older release. Search then
+quietly returns wrong answers. `::hnsw verify` checks one index against its
+base relation and against its own structure, changes nothing, and reports
+every problem it finds with a recommended action.
+
+`import_relations` does not maintain proximity indexes (see the warning under
+[Creating an HNSW index](#creating-an-hnsw-index)), so after it loads a fourth
+observation, `o4`, that row is in the relation but not in the index:
+
+```prolog
+::hnsw verify observation:near
+```
+
+```
+['observation:near', 'info',  'hnsw.summary',        null, null,              null, '1 error(s), 0 warning(s)', 'reindex', {'base_rows_checked': 4, 'diverse_prefix_checked': 1, 'edges': 6, 'elapsed_ms': 0.289991, 'entry_point': [['o1'], 'v', -1], 'errors': 1, 'findings_returned': 1, 'findings_total': 1, 'index_records_checked': 10, 'infos': 0, 'layer0_vertices': 3, 'layout_version': 2, 'limit': 100, 'orphans': 0, 'pending_records': 0, 'rev_rows': 6, 'status': 'errors', 'top_layer': 0, 'truncated': false, 'unreachable': 0, 'vertex_records': 3, 'warnings': 0}]
+['observation:near', 'error', 'hnsw.missing_vertex', 0,    [['o4'], 'v', -1], null, 'base row holds a vector the index does not contain; search never returns it', 'reindex', null]
+```
+
+The first row is always a summary; each row after it is one finding, with a
+stable code, the layer and vertex concerned, and the action that fixes it.
+Here the action is `::reindex`:
+
+```prolog
+::reindex observation
+```
+
+```
+['near', 'hnsw', 4]
+```
+
+```prolog
+::hnsw verify observation:near
+```
+
+```
+['observation:near', 'info', 'hnsw.summary', null, null, null, 'clean', 'none', {'base_rows_checked': 4, 'diverse_prefix_checked': 0, 'edges': 10, 'elapsed_ms': 0.20895899999999998, 'entry_point': [['o1'], 'v', -1], 'errors': 0, 'findings_returned': 0, 'findings_total': 0, 'index_records_checked': 15, 'infos': 0, 'layer0_vertices': 4, 'layout_version': 2, 'limit': 100, 'orphans': 0, 'pending_records': 0, 'rev_rows': 10, 'status': 'clean', 'top_layer': 0, 'truncated': false, 'unreachable': 0, 'vertex_records': 4, 'warnings': 0}]
+```
+
+Levels are assigned at random, so on your run `edges`, `entry_point`,
+`top_layer` and `elapsed_ms` can differ. The check runs on a read snapshot and
+takes no write locks, so it is safe on a live database. Its reachability count
+follows layer-0 edges from the entry point, as search does once it reaches
+layer 0, so `unreachable` counts rows that even an exhaustive search cannot
+return. The output columns, the summary's statistics and every finding code
+are listed under [`::hnsw verify`](/docs/system-ops#hnsw-verify-rel_nameindex_name).
+
+Since 0.22.0, damaged index bytes also make ordinary operations fail cleanly.
+Before, a search, a write's index maintenance, a Datalog read of the index
+relation or an export that met undecodable bytes panicked the process. Now it
+fails with `hnsw::index_damaged`, whose message names the index and what
+could not be decoded (`HNSW index observation:near is damaged: undecodable …`)
+and whose help reads "run `::hnsw verify observation:near` to list the damage,
+then `::reindex observation` to rebuild the index".
 
 ### Dropping an HNSW index
 
