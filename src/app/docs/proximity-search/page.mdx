@@ -465,14 +465,22 @@ scripts measured these medians:
 
 | Rows in the index | Operation | Synchronous | Deferred |
 | --- | --- | ---: | ---: |
-| 40,000 | insert a new key | 2.68 ms | 0.31 ms |
-| 40,000 | replace a row's vector | 3.36 ms | 1.07 ms |
-| 400,000 | insert a new key | 15.5 ms | 0.50 ms |
-| 400,000 | replace a row's vector | 18.0 ms | 2.88 ms |
+| 40,000 | insert a new key | 2.43 ms | 0.25 ms |
+| 40,000 | replace a row's vector | 3.56 ms | 1.07 ms |
+| 400,000 | insert a new key | 22.9 ms | 0.47 ms |
+| 400,000 | replace a row's vector | 24.8 ms | 5.26 ms |
 
 Deletes cost the same either way. Under a sustained 20 writes a second at
 400,000 rows, the slowest write took 19.9 ms and the worker kept the pending
-list at about one row.
+list at about one row. Search p99 under those writes rose 1.10× (1.20× with the
+pending list full); scanning a full default pending list adds about 0.06 ms to
+a 384-dimensional search and 0.9 ms at 1,536 dimensions. Recall stays within
+the run-to-run noise of a synchronous index, both with rows pending and after
+they are drained.
+
+Deferral pays off when writes come in bursts or with gaps between them. A
+writer that writes back-to-back to one relation while the worker drains it
+waits for the drain, so its writes cost about as much as synchronous ones.
 
 What the option changes, and what it does not:
 
