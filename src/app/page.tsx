@@ -246,7 +246,7 @@ let recalls = db.hybrid_search(&HybridSearch {
 
 const capabilities = [
   {
-    t: "Datalog, not SQL",
+    t: "Composable Datalog",
     d: "Queries compose rule by rule, and recursion is built in. A safe subset of aggregations works inside recursion.",
   },
   {
@@ -263,7 +263,7 @@ const capabilities = [
   },
   {
     t: "Full-text and near-duplicates",
-    d: "BM25 full-text search and MinHash-LSH near-duplicate detection are part of the engine, not extensions.",
+    d: "BM25 full-text search and MinHash-LSH near-duplicate detection are built directly into the engine.",
   },
   {
     t: "History on two time axes",
@@ -415,7 +415,7 @@ export default function Home() {
         <section className="relative grid grid-cols-1 gap-12 pt-20 pb-24 lg:grid-cols-[1.05fr_0.95fr] lg:gap-10 lg:pt-28">
           <div>
             <p className="rise mb-7 font-mono text-[0.75rem] text-[var(--color-paper-dim)]" style={{ animationDelay: "0s" }}>
-              a maintained fork of CozoDB · v0.21.0
+              a maintained fork of CozoDB · 0.21
             </p>
 
             <h1

@@ -52,12 +52,10 @@ with an existing HNSW index, run:
 The rebuild recovers disconnected components and missing reverse-edge bookkeeping
 that local mutation repair cannot discover. It rebuilds the relation's search
 indexes from their stored manifests. Validate results against exact base-row/vector
-queries afterward. Mnestic 0.19 preserves surviving paths on subsequent mutations,
-but can reject a deletion, replacement or insertion with `hnsw::repair_limit` when
-its degree or local work bounds cannot be met. Abort the explicit transaction;
-catching the error and running another statement cannot make it committable.
-Investigate the index configuration or use exact eligible-key retrieval before
-retrying. See [HNSW recovery](/docs/proximity-search#hnsw-mutation-recovery-0190).
+queries afterward. Since mnestic 0.19.1, HNSW mutations preserve surviving paths
+and fall back to a bounded repair step (recording an `hnsw.repair_fallback`
+warning) rather than rejecting writes when work bounds are reached. See
+[HNSW recovery](/docs/proximity-search#hnsw-mutation-recovery-0190).
 
 ## Review 0.18.0 string and JSON behavior
 
