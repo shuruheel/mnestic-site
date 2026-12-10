@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Fraunces, JetBrains_Mono, Geist } from "next/font/google";
+import { Amplitude } from "./amplitude";
 import "./globals.css";
 
 const serif = Fraunces({
@@ -72,6 +73,7 @@ export default function RootLayout({
       <body
         className={`${serif.variable} ${mono.variable} ${sans.variable} antialiased`}
       >
+        <Amplitude />
         {children}
       </body>
     </html>

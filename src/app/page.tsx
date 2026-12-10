@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Logo, Mark } from "./logo";
+import { TrackedLink } from "@/components/tracked-link";
 
 /* ──────────────────────────────────────────────────────────────
    Links
@@ -435,20 +436,24 @@ export default function Home() {
             </p>
 
             <div className="rise mt-9 flex flex-wrap items-center gap-4" style={{ animationDelay: "0.24s" }}>
-              <a
+              <TrackedLink
                 href={DOCS}
+                eventName="Docs CTA Clicked"
+                eventProps={{ placement: "hero" }}
                 className="rounded-md bg-[var(--color-synapse)] px-6 py-3 font-mono text-sm font-medium text-[var(--color-ink)] transition-colors hover:opacity-90"
               >
                 Read the docs
-              </a>
-              <a
+              </TrackedLink>
+              <TrackedLink
                 href={GITHUB}
                 target="_blank"
                 rel="noreferrer"
+                eventName="Outbound Link Clicked"
+                eventProps={{ destination: "github", placement: "hero" }}
                 className="rounded-md border border-[var(--color-line-bright)] px-6 py-3 font-mono text-sm text-[var(--color-paper)] transition-colors hover:border-[var(--color-paper-dim)]"
               >
                 View on GitHub
-              </a>
+              </TrackedLink>
             </div>
 
             <p className="rise mt-6 font-mono text-xs text-[var(--color-paper-faint)]" style={{ animationDelay: "0.3s" }}>
@@ -669,23 +674,27 @@ export default function Home() {
             on the SQLite build; latency was checked separately on RocksDB with real sentence-transformer
             embeddings. Kùzu is excluded because its extension host has been offline since the project was archived
             in October 2025.{" "}
-            <a
+            <TrackedLink
               href={`${BENCHMARKS}/blob/main/docs/METHODOLOGY.md`}
               target="_blank"
               rel="noreferrer"
+              eventName="Outbound Link Clicked"
+              eventProps={{ destination: "benchmarks_methodology", placement: "benchmarks" }}
               className="link-grow text-[var(--color-paper-dim)]"
             >
               Methodology
-            </a>{" "}
+            </TrackedLink>{" "}
             ·{" "}
-            <a
+            <TrackedLink
               href={`${BENCHMARKS}/blob/main/docs/RESULTS.md`}
               target="_blank"
               rel="noreferrer"
+              eventName="Outbound Link Clicked"
+              eventProps={{ destination: "benchmarks_results", placement: "benchmarks" }}
               className="link-grow text-[var(--color-paper-dim)]"
             >
               raw results
-            </a>
+            </TrackedLink>
           </p>
         </section>
 
@@ -740,9 +749,16 @@ pip install llama-index-vector-stores-mnestic`}
               <p className="label mb-4">The import name is still cozo</p>
               <p className="leading-relaxed text-[var(--color-paper-dim)]">
                 The crate is published as{" "}
-                <a href={CRATE} target="_blank" rel="noreferrer" className="link-grow text-[var(--color-paper)]">
+                <TrackedLink
+                  href={CRATE}
+                  target="_blank"
+                  rel="noreferrer"
+                  eventName="Outbound Link Clicked"
+                  eventProps={{ destination: "crates_io", placement: "install" }}
+                  className="link-grow text-[var(--color-paper)]"
+                >
                   mnestic
-                </a>
+                </TrackedLink>
                 , but the library name is still{" "}
                 <code className="rounded bg-[var(--color-ink)] px-1.5 py-0.5 font-mono text-sm text-[var(--color-synapse)]">
                   cozo

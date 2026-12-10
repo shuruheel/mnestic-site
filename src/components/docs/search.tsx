@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import { trackEvent } from "@/lib/analytics";
 import { docHref } from "@/lib/docs-nav";
 import {
   type Entry,
@@ -145,10 +146,15 @@ export function DocsSearch() {
   const go = useCallback(
     (hit: Hit) => {
       const { page, anchor } = hit.entry;
+      trackEvent("Docs Search Result Clicked", {
+        target_slug: page.s || "index",
+        has_anchor: Boolean(anchor),
+        query_length: query.trim().length,
+      });
       close();
       router.push(docHref(page.s) + (anchor ? `#${anchor}` : ""));
     },
-    [close, router],
+    [close, query, router],
   );
 
   /* Open on ⌘K / Ctrl-K, or "/" when the reader is not already typing. */
@@ -162,10 +168,14 @@ export function DocsSearch() {
 
       if ((e.key === "k" || e.key === "K") && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
-        setOpen((v) => !v);
+        setOpen((v) => {
+          if (!v) trackEvent("Docs Search Opened", { trigger: "shortcut_cmd_k" });
+          return !v;
+        });
         fetchIndex();
       } else if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
+        trackEvent("Docs Search Opened", { trigger: "shortcut_slash" });
         setOpen(true);
         fetchIndex();
       }
@@ -264,6 +274,7 @@ export function DocsSearch() {
                   <button
                     key={s}
                     onClick={() => {
+                      trackEvent("Docs Search Suggestion Clicked", { suggestion: s });
                       setQuery(s);
                       inputRef.current?.focus();
                     }}
@@ -358,6 +369,7 @@ export function DocsSearch() {
       <button
         ref={triggerRef}
         onClick={() => {
+          trackEvent("Docs Search Opened", { trigger: "button" });
           setOpen(true);
           fetchIndex();
         }}
