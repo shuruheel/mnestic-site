@@ -525,14 +525,6 @@ What the option changes, and what it does not:
 pending_cap cannot be set unless deferred_maintenance is true
 ```
 
-<Callout type="note">
-  The write-side numbers above are measured. Query latency with a full pending
-  list under writes, and recall against synchronous maintenance, have not been
-  measured yet, which is one reason the option is off by default. If search
-  latency matters more than insert latency in your workload, measure both
-  settings, or keep `pending_cap` small.
-</Callout>
-
 <Callout type="warning">
   **0.21.0 and earlier cannot open a deferred index.** It is stored as HNSW
   layout 3, which they refuse with "unsupported HNSW layout version 3; upgrade
