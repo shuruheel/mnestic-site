@@ -359,6 +359,14 @@ data, plus writes made within the same transaction, are visible. At the end,
 changes commit only if there are no conflicts and no errors. If a mutation
 activates triggers, the triggers run inside the same transaction.
 
+<Callout type="fork">
+  Since mnestic 0.22.0, a transaction rolled back because a concurrent writer
+  committed an overlapping change fails with one retryable error code,
+  `tx::conflict`, on RocksDB, `newrocksdb` and TiKV. The engine does not
+  retry it for you; see
+  [Write conflicts](/docs/beyond-cozoscript#write-conflicts-txconflict-0220).
+</Callout>
+
 There is a mini-language hidden behind query chains. The chains above are
 simple _query expressions_; the other constructs are:
 

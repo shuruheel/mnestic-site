@@ -315,12 +315,160 @@ backoff inside one overall timeout. It never retries an ambiguous commit:
 have completed (a timeout, cancellation or storage error during the commit), is
 false on every other error, and is never true together with `retryable`.
 Reconcile such an outcome with your application's idempotency contract.
+Since 0.22.0 a write that loses a race with a concurrent writer raises
+[`tx::conflict`](#write-conflicts-txconflict-0220) with `kind` "conflict" and
+`retryable` true, so `run_governed` retries it.
 
 `db.close()` cancels the handle's open governed transactions; legacy
 `multi_transact` transactions are unaffected. On SQLite, while a governed write
 from a handle is open, other calls on that handle raise
 `transaction::governed_write_open` (`kind` "conflict", `retryable` false) rather
 than waiting on the store lock.
+
+### Write conflicts: `tx::conflict` (0.22.0)
+
+<Callout type="fork">Specific to mnestic 0.22.0</Callout>
+
+On RocksDB, writers to the same relation run concurrently, and a write
+transaction that overlaps one that committed first is rolled back. Since
+0.22.0 every such failure comes back as one error, `tx::conflict`, instead of
+a raw storage status (`Resource busy`, `TimedOut`) or, when HNSW maintenance
+saw another transaction's commit halfway, a message claiming the index was
+corrupt. Eight threads issuing single-row `:put` scripts against one
+HNSW-indexed relation hit it often:
+
+```
+transaction conflict with a concurrent writer; retry (when executing against relation 'obs': RocksDB error: Resource busy: )
+```
+
+Its code is `tx::conflict` and its help says the transaction "was rolled back
+and wrote nothing". The engine does not retry, because a script can have side
+effects outside the database; retry the whole script or transaction yourself,
+a bounded number of times:
+
+```rust
+use cozo::{is_tx_conflict, DataValue, DbInstance, NamedRows, ScriptMutability};
+use std::{collections::BTreeMap, time::Duration};
+
+/// Run a write script, retrying it a bounded number of times when it loses a
+/// race with a concurrent writer. The engine never retries by itself.
+fn put_with_retry(
+    db: &DbInstance,
+    script: &str,
+    params: BTreeMap<String, DataValue>,
+) -> miette::Result<NamedRows> {
+    let mut backoff = Duration::from_millis(2);
+    for _ in 0..5 {
+        match db.run_script(script, params.clone(), ScriptMutability::Mutable) {
+            Err(err) if is_tx_conflict(&err) => {
+                std::thread::sleep(backoff);
+                backoff *= 2;
+            }
+            other => return other,
+        }
+    }
+    db.run_script(script, params, ScriptMutability::Mutable)
+}
+```
+
+`cozo::is_tx_conflict(&err)` finds the error anywhere in a report's chain, and
+`cozo::TX_CONFLICT_CODE` is the code as a string; the type is
+`cozo::TxConflict`. The cause is kept as text only, so match on the code, not
+on the cause.
+
+The classification covers single and imperative scripts, multi-statement and
+governed transactions, system ops, `import_relations`,
+`import_relations_with_history`, `import_from_backup` and
+`drain_hnsw_pending`. On RocksDB it covers `Busy` (except a full lock table,
+`kLockLimit`), `TimedOut` and `TryAgain`; the same statuses from the
+`newrocksdb` backend; and on TiKV, write conflicts, deadlocks, key errors TiKV
+marks retryable and unresolved locks, but not an undetermined commit, which
+may have succeeded. In Python it is a `MnesticError` with `kind` "conflict"
+and `retryable` true.
+
+<Callout type="note">
+  **Bound the retries.** An index record that points at a missing one counts
+  as a conflict only when another transaction committed while this one ran;
+  on a quiet database it is reported as damage. In a busy database, though
+  (any other commit counts, background HNSW upkeep included), real index
+  damage met by a multi-statement or governed transaction is also reported
+  as `tx::conflict`, with the damage text in the cause. If the conflict keeps
+  coming back, run [`::hnsw verify`](/docs/system-ops#hnsw-verify-rel_nameindex_name).
+  Before 0.22.0 the same writes failed with the old messages; only the error
+  changed.
+</Callout>
+
+### Deferred HNSW upkeep (0.22.0)
+
+<Callout type="fork">Specific to mnestic 0.22.0</Callout>
+
+An HNSW index created with
+[`deferred_maintenance: true`](/docs/proximity-search#deferred-maintenance-0220)
+keeps new rows in a pending list that a background worker folds into the
+graph. A host that would rather decide when that work happens, for example
+between bursts of writes, can turn the worker off and drain on its own
+schedule:
+
+```rust
+pub fn set_hnsw_deferred_upkeep(&self, on: bool)
+pub fn drain_hnsw_pending(&self, max_rows: Option<usize>) -> Result<usize>
+```
+
+`drain_hnsw_pending` folds up to `max_rows` pending rows across every deferred
+index (all of them with `None`), in short transactions as the worker does,
+and returns how many it folded in. With upkeep back on, the worker
+finishes whatever a call left pending, and it resumes a drain that turning
+upkeep off interrupted. Both methods exist on `DbInstance` and `Db`; the
+Python binding does not expose them.
+
+```rust
+let db = DbInstance::new("rocksdb", &path, "")?;
+db.run_default(":create observation { id: String => text: String, v: <F32; 4> }")?;
+db.run_default(
+    "::hnsw create observation:near { dim: 4, dtype: F32, fields: [v], distance: Cosine,
+                                     m: 16, ef_construction: 50, deferred_maintenance: true }",
+)?;
+
+db.set_hnsw_deferred_upkeep(false); // no background drain: this host drains itself
+db.run_default(
+    "?[id, text, v] <- [['o1', 'search-service p99 hit 2.1 s during compaction', [0.6, 0.1, 0.8, 0.1]],
+                        ['o2', 'Maya asked for smaller pull requests again',     [0.1, 0.9, 0.1, 0.1]],
+                        ['o3', 'Compaction finished at 03:40',                   [0.7, 0.1, 0.6, 0.1]]]
+     :put observation { id => text, v }",
+)?;
+println!("pending: {}", pending(&db)?);
+
+let n = db.drain_hnsw_pending(Some(2))?; // fold in at most 2 rows
+println!("drained {n}, pending: {}", pending(&db)?);
+let n = db.drain_hnsw_pending(None)?; // fold in everything left
+println!("drained {n}, pending: {}", pending(&db)?);
+
+db.set_hnsw_deferred_upkeep(true); // hand draining back to the worker
+```
+
+```
+pending: 3
+drained 2, pending: 1
+drained 1, pending: 0
+```
+
+`pending` reads the count from the summary row of
+[`verify_hnsw_index`](/docs/system-ops#hnsw-verify-rel_nameindex_name):
+
+```rust
+fn pending(db: &DbInstance) -> miette::Result<serde_json::Value> {
+    let report = db.verify_hnsw_index("observation", "near", None)?;
+    Ok(report.into_json()["rows"][0][8]["pending_records"].clone())
+}
+```
+
+A drain that fails or panics is logged and that index is left alone for 30
+seconds; it never reaches a script. Two timing details: an explicit drain can
+wait for the worker's current round before it gets an index, and after
+`set_hnsw_deferred_upkeep(false)` returns, one sub-batch already running (at
+most 32 rows, about 20 ms) can still commit. A `Db` built with `Db::new`
+directly, and every wasm32 build, has no worker: there the drain runs after
+scripts on the calling thread once a list is half full.
 
 ### Change callbacks
 
