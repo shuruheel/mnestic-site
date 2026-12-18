@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Logo, Mark } from "./logo";
 import { TrackedLink } from "@/components/tracked-link";
+import { BENCHMARK_SWEEP } from "./benchmarks/data";
 
 /* ──────────────────────────────────────────────────────────────
    Links
@@ -128,7 +130,7 @@ function Code({
 }
 
 /* ──────────────────────────────────────────────────────────────
-   Hero constellation — a small synaptic graph drawn in SVG
+   Hero constellation: a small synaptic graph drawn in SVG
    ────────────────────────────────────────────────────────────── */
 function Constellation() {
   const nodes = [
@@ -314,14 +316,46 @@ const forkItems = [
   },
 ];
 
-/* Hybrid-recall benchmark: small scale (40k chunks), 1,000 queries, k=10.
-   Single run 2026-05-31, macOS arm64, SQLite-backed wheel, synthetic
-   embeddings. Source: mnestic-benchmarks. Numbers are hardware-specific. */
+/* Hybrid-recall benchmark: medium scale (400k chunks), 1,000 queries, k=10,
+   RocksDB power-loss durability, derived directly from BENCHMARK_SWEEP. */
+const medBench = BENCHMARK_SWEEP.medium;
+const smBench = BENCHMARK_SWEEP.small;
+const medMn = medBench.engines.find((x) => x.id === "mnestic")!;
+const medDd = medBench.engines.find((x) => x.id === "duckdb")!;
+const medSq = medBench.engines.find((x) => x.id === "sqlite")!;
+const medLd = medBench.engines.find((x) => x.id === "lancedb")!;
+const smMn = smBench.engines.find((x) => x.id === "mnestic")!;
+
 const recallBench = [
-  { e: "mnestic", recall: "0.954", signals: "vector, full-text, graph", locus: "in the engine, one call", ryw: "100%", us: true },
-  { e: "duckdb 1.5.3", recall: "0.957", signals: "vector, full-text, graph", locus: "in app code", ryw: "0% full-text †" },
-  { e: "sqlite 0.1.9", recall: "1.000*", signals: "vector, full-text, graph", locus: "in app code", ryw: "100%" },
-  { e: "lancedb 0.33", recall: "0.501", signals: "vector, full-text", locus: "in the engine, no graph", ryw: "n/a, no graph" },
+  {
+    e: medMn.label,
+    recall: medMn.recallAt10,
+    p50: `${medMn.nativeP50Ms} ms (1-call) / ${medMn.p50Ms} ms (3-call)`,
+    signals: "vector, full-text, graph",
+    ryw: "100% fused, FTS, graph (99.8% ANN vec)",
+    us: true,
+  },
+  {
+    e: medDd.label,
+    recall: medDd.recallAt10,
+    p50: `${medDd.p50Ms} ms (app-side)`,
+    signals: "vector, full-text, graph",
+    ryw: "0% full-text †",
+  },
+  {
+    e: medSq.label,
+    recall: `${medSq.recallAt10}*`,
+    p50: `${medSq.p50Ms} ms (app-side)`,
+    signals: "vector, full-text, graph",
+    ryw: "100% all 3 signals",
+  },
+  {
+    e: medLd.label,
+    recall: medLd.recallAt10,
+    p50: `${medLd.nativeP50Ms} ms (2-sig) / ${medLd.p50Ms} ms`,
+    signals: "vector, full-text (no graph)",
+    ryw: "100% vec+FTS, no graph",
+  },
 ];
 
 const comparisonRows = [
@@ -335,14 +369,14 @@ const comparisonRows = [
   {
     dim: "Long chains of links",
     pg: "Recursive CTEs, slow as chains grow",
-    dd: "Not supported",
+    dd: "Recursive CTEs",
     neo: "Good for paths, weaker for general recursive rules",
     us: "Recursive Datalog rules",
   },
   {
     dim: "Meaning, keyword, and link search in one request",
     pg: "pgvector and full-text, combined by you",
-    dd: "Vector and full-text extensions, no graph",
+    dd: "Vector and full-text extensions, combined by you (snapshot FTS)",
     neo: "Vector index, combined with the rest by you",
     us: "One call, fused and ranked by the engine",
   },
@@ -624,11 +658,15 @@ export default function Home() {
 
         {/* ── Hybrid-recall benchmark ───────────────────── */}
         <section id="bench" className="py-20">
-          <h2 className={`mb-5 max-w-3xl ${H2}`}>Recall, measured.</h2>
+          <h2 className={`mb-5 max-w-3xl ${H2}`}>Recall and latency, measured at 400k chunks.</h2>
           <p className={`mb-10 ${LEAD}`}>
-            On 40,000 chunks and 1,000 queries, mnestic&apos;s recall@10 is 0.954, level with DuckDB and far above
-            LanceDB, which has no graph signal. The difference is where the work happens: mnestic fuses all three
-            signals in one call, so a new memory is searchable on every signal the moment it is written.
+            On 400,000 chunks, 100,000 entities, and 1,000 queries, mnestic fuses vector, BM25 full-text, and two-hop
+            Datalog graph traversal in one engine call at{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medMn.nativeP50Ms} ms</span> p50 (recall@10{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medMn.nativeRecallAt10}</span>;{" "}
+            <span className="font-mono text-[var(--color-paper)]">{smMn.nativeP50Ms} ms</span> and{" "}
+            <span className="font-mono text-[var(--color-paper)]">{smMn.nativeRecallAt10}</span> at 40,000 chunks),
+            while keeping every signal searchable immediately after a write.
           </p>
 
           <div className="overflow-x-auto rounded-xl border border-[var(--color-line)]">
@@ -637,8 +675,8 @@ export default function Home() {
                 <tr className="border-b border-[var(--color-line)] bg-[var(--color-ink-2)]">
                   <th className="label px-5 py-3 font-normal">Engine</th>
                   <th className="label px-5 py-3 text-right font-normal">recall@10</th>
+                  <th className="label px-5 py-3 font-normal">Fused p50</th>
                   <th className="label px-5 py-3 font-normal">Signals</th>
-                  <th className="label px-5 py-3 font-normal">Fusion</th>
                   <th className="label px-5 py-3 font-normal">Searchable right after a write</th>
                 </tr>
               </thead>
@@ -652,8 +690,8 @@ export default function Home() {
                       {r.e}
                     </td>
                     <td className="px-5 py-3 text-right text-[var(--color-paper)]">{r.recall}</td>
+                    <td className="px-5 py-3 text-[var(--color-paper)]">{r.p50}</td>
                     <td className="px-5 py-3 text-[var(--color-paper-dim)]">{r.signals}</td>
-                    <td className="px-5 py-3 text-[var(--color-paper-dim)]">{r.locus}</td>
                     <td className="px-5 py-3 text-[var(--color-paper-dim)]">{r.ryw}</td>
                   </tr>
                 ))}
@@ -661,19 +699,38 @@ export default function Home() {
             </table>
           </div>
 
-          <p className="mt-6 max-w-2xl text-sm leading-relaxed text-[var(--color-paper-dim)]">
-            The fused call takes about <span className="font-mono text-[var(--color-paper)]">42 ms</span> at p50,
-            roughly 4× faster than running the same three searches separately. It is not the lowest latency in the
-            table.
+          <p className="mt-6 max-w-3xl text-sm leading-relaxed text-[var(--color-paper-dim)]">
+            Where mnestic trails: single-row power-loss fsync upsert is{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medMn.upsertP50Ms} ms</span> p50 at 400k (
+            <span className="font-mono text-[var(--color-paper)]">{smMn.upsertP50Ms} ms</span> at 40k) against{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medSq.upsertP50Ms} ms</span> on SQLite (no ANN index),{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medLd.upsertP50Ms} ms</span> on LanceDB (engine
+            default without documented local fsync), and{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medDd.upsertP50Ms} ms</span> on DuckDB (no
+            incremental FTS update); standalone vector p50 ({medMn.legVectorP50Ms} ms) trails DuckDB (
+            {medDd.legVectorP50Ms} ms) and graph-less LanceDB ({medLd.legVectorP50Ms} ms); and two-hop indexed SQL
+            B-tree BFS on SQLite ({medSq.legGraphP50Ms} ms) beats Datalog ({medMn.legGraphP50Ms} ms) on this simple
+            unweighted walk. Under 20 concurrent writes/s, mnestic query p99 stays at{" "}
+            <span className="font-mono text-[var(--color-paper)]">{medMn.mixedQueryP99Ms} ms</span> (100% fused, FTS,
+            and graph RYW; {medMn.mixedRywVector} ANN vector).{" "}
+            <Link
+              href="/benchmarks"
+              className="font-mono text-xs text-[var(--color-synapse)] underline decoration-[var(--color-synapse)]/50 underline-offset-4 hover:opacity-90"
+            >
+              Read the full 400k and 40k benchmark tables →
+            </Link>
           </p>
 
           <p className={`mt-5 ${NOTE}`}>
-            † DuckDB&apos;s full-text index is built once and misses new rows until it is rebuilt. *SQLite&apos;s
-            recall comes from an exact brute-force scan, not an approximate index. 40k chunks, 1,000 queries, k=10,
-            two-hop graph; 2026-05-31, macOS arm64; numbers are hardware-specific. Recall uses synthetic embeddings
-            on the SQLite build; latency was checked separately on RocksDB with real sentence-transformer
-            embeddings. Kùzu is excluded because its extension host has been offline since the project was archived
-            in October 2025.{" "}
+            † DuckDB&apos;s full-text index is built as a snapshot and misses new rows until rebuilt. *SQLite&apos;s
+            vector leg is an exact brute-force scan whose cost grows linearly with corpus size. Intact median GitHub
+            Actions workflow run {medBench.medianRunId} ({medBench.medianCpuModel}, Linux x86_64, RocksDB,
+            ef_construction=128, persisted BM25 totals, power-loss durability; 3-run sweep at 40k and 400k). Kùzu is
+            excluded because its extension host has been offline since October 2025.{" "}
+            <Link href="/benchmarks" className="link-grow text-[var(--color-paper-dim)]">
+              Benchmarks page
+            </Link>{" "}
+            ·{" "}
             <TrackedLink
               href={`${BENCHMARKS}/blob/main/docs/METHODOLOGY.md`}
               target="_blank"
@@ -807,6 +864,9 @@ pip install llama-index-vector-stores-mnestic`}
             </span>
           </div>
           <div className="flex flex-wrap gap-x-7 gap-y-2">
+            <Link href="/benchmarks" className="label link-grow hover:text-[var(--color-paper)]">
+              Benchmarks
+            </Link>
             <a href={GITHUB} target="_blank" rel="noreferrer" className="label link-grow hover:text-[var(--color-paper)]">
               GitHub
             </a>
