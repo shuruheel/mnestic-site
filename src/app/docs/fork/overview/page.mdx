@@ -18,7 +18,7 @@ mnestic is a maintained, drop-in MPL-2.0 fork of [CozoDB](https://github.com/coz
 |---|---|---|
 | **Query and join speed** | Factorized aggregation counts, join reordering, and keyed point lookups | LSQB `q1` **72.4 s → 1.05 s** (`69×`), `q6` **42.1 s → 0.31 s** (`136×`); `54.5×` on naive joins |
 | **Search under writes** | Persisted RocksDB BM25 totals, packed HNSW layout v2, top-k plain-term FTS | FTS p99 under 20 writes/s **3,364 ms → 51 ms** (400k chunks); HNSW inserts **~2× cheaper**; SQLite update p50 **300 → 20 ms** |
-| **Hybrid retrieval** | Single-call 3-way fused search (vector, full-text, graph) with RRF and MMR | **0.954** recall@10 with **100%** read-your-writes at ~42 ms p50 (~4× faster than separate calls) |
+| **Hybrid retrieval** | Single-call 3-way fused search (vector, full-text, graph) with RRF and MMR | **0.963** recall@10 at **22.89 ms** p50 on 400k chunks (**0.999** at **8.37 ms** on 40k) with **100%** read-your-writes ([Benchmarks](/benchmarks)) |
 | **Graph analytics** | Cached graph projections shared across 12 algorithms | PageRank **15×** and connected components **16×** faster at 400k edges |
 | **Time travel and provenance** | Native `TxTime` bitemporal relations with indexes, triggers, and k-best derivations | Exact historical `:as_of` vector scans up to 200k rows; full derivation chains per answer |
 | **Correctness and governance** | Governed multi-transactions, bounded memory, and upstream bug fixes | Eliminates silent commit failures, 1970 float-validity corruption, FTS posting leaks, and filtered ANN recall collapse (`0.18 → 1.0`) |
@@ -51,3 +51,4 @@ mnestic is a maintained, drop-in MPL-2.0 fork of [CozoDB](https://github.com/coz
 
 - Ready to switch an existing CozoDB project? Follow [Migrating from CozoDB](/docs/fork/migrating) (no source changes or storage migration required).
 - Looking for a specific release or breaking change? See the complete [Release notes](/docs/release-notes).
+- Comparing embedded engines on recall, latency, and concurrent writes? See [Benchmarks](/benchmarks).
