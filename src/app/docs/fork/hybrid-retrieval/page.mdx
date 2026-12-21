@@ -9,7 +9,7 @@ export const metadata = {
 Vector similarity, keyword match, and graph proximity are three different
 signals about _what to recall right now_. mnestic fuses them with **Reciprocal
 Rank Fusion (RRF)** and de-duplicates the result with **Maximal Marginal
-Relevance (MMR)** — exposed both as composable Datalog fixed rules and as a
+Relevance (MMR)** – exposed both as composable Datalog fixed rules and as a
 single typed Rust call.
 
 <Callout type="fork">
@@ -25,34 +25,38 @@ CozoScript pattern, pass the query vector and text as script parameters (never
 string-interpolated), validate every interpolated identifier against injection,
 and run it read-only.
 
-```rust
-use cozo::{DbInstance, GraphLeg, HybridSearch, MmrParams};
+For a database with a `memory` relation keyed by `id`, vector and full-text
+indexes named `embedding` and `summary_fts`, and edges in `recalls{from, to}`,
+pass a vector from your embedder and a starting ID.
 
-let recalls = db.hybrid_search(&HybridSearch {
-    relation:     "memory".into(),
-    vector_index: "embedding".into(),
-    query_vector: cue,              // Vec<f32> from your embedder
-    vector_k:     24,
-    ef:           80,
-    fts_index:    "summary_fts".into(),
-    query_text:   "pricing decision".into(),
-    fts_k:        24,
-    // graph leg: 2-hop proximity from a seed over *recalls,
-    // ranked by minimum hop distance, fused in the same call.
-    graph_legs:   vec![GraphLeg {
-        edge_relation: "recalls".into(),
-        seeds:         vec![seed.into()],
-        max_hops:      2,
-        ..GraphLeg::default()
-    }],
-    rrf_k:        60.0,
-    mmr: Some(MmrParams {
+```rust
+use cozo::{DbInstance, GraphLeg, HybridSearch, MmrParams, NamedRows};
+
+pub fn related(db: &DbInstance, cue: Vec<f32>, seed: &str)
+    -> Result<NamedRows, cozo::Error>
+{
+    let mut graph = GraphLeg::default();
+    graph.edge_relation = "recalls".into();
+    graph.seeds = vec![seed.into()];
+    graph.max_hops = 2;
+
+    let mut query = HybridSearch::default();
+    query.relation = "memory".into();
+    query.vector_index = Some("embedding".into());
+    query.query_vector = cue;
+    query.vector_k = 24;
+    query.ef = 80;
+    query.fts_index = Some("summary_fts".into());
+    query.query_text = "pricing decision".into();
+    query.fts_k = 24;
+    query.graph_legs = vec![graph];
+    query.mmr = Some(MmrParams {
         lambda: 0.5,
         k: 12,
         embedding_col: "embedding".into(),
-    }),
-    ..HybridSearch::default()
-})?;
+    });
+    db.hybrid_search(&query)
+}
 ```
 
 To see (or hand-tune) the CozoScript it generates rather than run it, call
@@ -62,22 +66,22 @@ To see (or hand-tune) the CozoScript it generates rather than run it, call
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `relation` | — | The base stored relation, e.g. `"memory"`. |
+| `relation` | Required when used | The base stored relation, e.g. `"memory"`. |
 | `id_col` | `"id"` | Key column holding the item id. |
-| `vector_index` | `None` | HNSW index name (the `<name>` in `relation:<name>`). Optional since 0.13.0 — omit to skip the semantic leg. |
-| `query_vector` | — | Query embedding for the semantic leg. |
+| `vector_index` | `None` | HNSW index name (the `<name>` in `relation:<name>`). Optional since 0.13.0 – omit to skip the semantic leg. |
+| `query_vector` | Required when used | Query embedding for the semantic leg. |
 | `vector_f64` | `false` | Send the query vector as `F64` to match an `F64` index. |
 | `vector_k` | `10` | `k` for the HNSW search. |
 | `ef` | `50` | HNSW search breadth. |
-| `fts_index` | `None` | Full-text index name. Optional since 0.13.0 — omit to skip the keyword leg. |
-| `query_text` | — | Query text for the keyword leg (a CozoScript FTS expression). |
+| `fts_index` | `None` | Full-text index name. Optional since 0.13.0 – omit to skip the keyword leg. |
+| `query_text` | Required when used | Query text for the keyword leg (a CozoScript FTS expression). |
 | `fts_k` | `10` | `k` for the FTS search. |
-| `graph_legs` | `[]` | Typed graph-proximity legs (`GraphLeg`) — bounded-hop traversal fused as ranked lists. **(0.8.3)** |
+| `graph_legs` | `[]` | Typed graph-proximity legs (`GraphLeg`) – bounded-hop traversal fused as ranked lists. **(0.8.3)** |
 | `extra_lists` | `[]` | Low-level escape hatch: raw ranked lists spliced into the fusion. Prefer `graph_legs` for traversal. |
 | `rrf_k` | `60.0` | RRF rank-bias damping constant. |
 | `mmr` | `None` | Optional MMR diversity rerank. `None` returns the fused ranking directly. |
 | `limit` | `10` | Max rows when no MMR rerank is applied. |
-| `detailed` | `false` | Per-leg contribution rows — see below. **(0.8.4)** |
+| `detailed` | `false` | Per-leg contribution rows (see below). **(0.8.4)** |
 
 ### The graph signal: typed `GraphLeg` (0.8.3)
 
@@ -85,23 +89,12 @@ A `GraphLeg` expands from a set of `seeds` over a stored edge relation up to
 `max_hops`, scores every reached node by its **minimum hop distance** (closer ⇒
 higher rank), and contributes that ranked list to the same Reciprocal Rank Fusion
 as the vector and keyword legs. mnestic generates the recursive shortest-path rule
-for you — a seed relation, a hop-1 base rule, and a `min(dist)` recursive rule
-gated at `max_hops` — so there is no hand-written recursion.
+for you. It uses a seed relation, a hop-1 base rule, and a `min(dist)` recursive rule
+gated at `max_hops`, so there is no hand-written recursion.
 
-```rust
-use cozo::GraphLeg;
-
-GraphLeg {
-    label:         "graph".into(),   // fusion list tag (validated)
-    edge_relation: "recalls".into(), // the stored edge relation to traverse
-    from_col:      "from".into(),    // source-id column   (default "from")
-    to_col:        "to".into(),      // dest-id column     (default "to")
-    seeds:         vec![seed.into()],// query anchors (not themselves scored)
-    max_hops:      2,                // bounded expansion; must be >= 1
-    undirected:    false,            // also follow to_col -> from_col when true
-    ..GraphLeg::default()            // required since 0.13.0 — GraphLeg is #[non_exhaustive]
-}
-```
+Use `let mut graph = GraphLeg::default();` as shown above. The default label
+is `graph`, the edge columns are `from` and `to`, and traversal follows edge
+direction. Set `graph.undirected = true;` to follow links in both directions.
 
 <Callout type="fork">
   **Injection-safe.** Seed values are passed as query parameters
@@ -113,16 +106,16 @@ GraphLeg {
 </Callout>
 
 <Callout type="fork">
-  **Specific to mnestic 0.13.0 — budgeted expansion and optional legs.** Two
+  **Specific to mnestic 0.13.0 – budgeted expansion and optional legs.** Two
   changes make `hybrid_search` the whole retrieval pipeline in one call:
 
   - **Budgeted graph legs.** Setting a `GraphLeg`'s `max_nodes` switches it from the
     recursive min-hop rule to a [`BudgetedTraversal`](/docs/algorithms#budgetedtraversal)
-    call — cheapest-first weighted expansion under a global distinct-node budget,
+    call – cheapest-first weighted expansion under a global distinct-node budget,
     with optional `max_cost`, an exact layered-label depth bound (`max_hops`), a
     `weight_col`, an optional liveness gate (`gate_relation` / `gate_cols` /
     `admit`), and `graph:` naming a pre-created
-    [cached projection](/docs/fork/graph-projections) — the production path, since a
+    [cached projection](/docs/fork/graph-projections) – the production path, since a
     positional edge input pays a full scan + CSR build before any budget applies.
     Seeds default to the union of the vector/FTS legs' own top-k
     (`seed_from_legs`). With `detailed: true` the output gains the cheapest-path
@@ -132,16 +125,15 @@ GraphLeg {
     configured and fused. A payload missing its leg (`query_vector` with no `vector_index`, and
     vice versa) is a loud error, never a silently dropped signal.
 
-  `HybridSearch` and `GraphLeg` are now `#[non_exhaustive]` — construct with
-  `Default` and field mutation (`..GraphLeg::default()`). This is paid once so that
-  the eight new `GraphLeg` fields, and any future ones, are never breaking. The
-  Python wheel's dict surface gains **optional keys only**, so existing dicts parse
+  Both types are `#[non_exhaustive]`. Outside the crate, start with
+  `Default::default()` and assign individual fields as in the example above.
+  The Python wheel's dict surface gains **optional keys only**, so existing dicts parse
   unchanged; an unknown key in a `graph_legs` entry is now rejected loudly so a typo
   (`max_hop`, `seed_from_leg`) can't silently run the leg with defaults.
 </Callout>
 
 <Callout type="fork">
-  **Specific to mnestic 0.20.0 — native parallel legs and target mapping.** When a
+  **Specific to mnestic 0.20.0 – native parallel legs and target mapping.** When a
   query has no `extra_lists`, `mmr`, budgeted (`max_nodes`) graph legs or temporal
   relations, `hybrid_search` runs the HNSW, FTS and graph legs directly against one
   read snapshot, in parallel when the `rayon` feature is on, and fuses them with the
@@ -163,7 +155,7 @@ GraphLeg {
 
 If you need a ranked list that isn't a bounded-hop traversal, `extra_lists` takes
 a `HybridList { label, rule_body }`. The `rule_body` is a Datalog rule body that
-must bind two variables — `id` (the item key, matching the fused output) and
+must bind two variables – `id` (the item key, matching the fused output) and
 `score` (higher is better). Prefer `graph_legs` for graph proximity: an
 `extra_lists` entry is a single spliced rule body and cannot express the recursive
 shortest-path rule that bounded-hop proximity needs.
@@ -178,14 +170,14 @@ HybridList {
 ```
 
 <Callout type="warning">
-  `rule_body` is your own Datalog and is spliced verbatim — it is not sanitized.
+  `rule_body` is your own Datalog and is spliced verbatim – it is not sanitized.
   Only `label` is validated. Keep it free of untrusted input.
 </Callout>
 
 ### Per-leg detail: recall that explains itself (0.8.4)
 
 With `detailed: true` the output switches to **one row per (item, contributing
-leg)**: `[id, score, list_id, leg_rank, leg_score]` — which legs surfaced each
+leg)**: `[id, score, list_id, leg_rank, leg_score]` – which legs surfaced each
 result, the 1-based within-leg rank the fusion actually used (after best-score
 dedup), and the leg's raw score (cosine for the vector leg, BM25 for the
 keyword leg, negative hop distance for a graph leg). Legs an item did not
@@ -199,8 +191,8 @@ Without MMR the row limit widens to `limit × leg-count` so the top `limit`
 items always arrive with all their legs; with MMR the detail is joined onto
 MMR's selection (head: `[id, rank, score, list_id, leg_rank, leg_score]`).
 
-The same option exists on the raw fixed rule —
-`ReciprocalRankFusion(combined[lid, item, score], k: 60, detailed: true)` —
+The same option exists on the raw fixed rule
+`ReciprocalRankFusion(combined[lid, item, score], k: 60, detailed: true)`
 and in the Python binding (`detailed=True` in the `hybrid_search` dict).
 
 This is the substrate for "why was this retrieved" product surfaces: every
@@ -211,7 +203,7 @@ fused ranking decomposes into auditable per-signal contributions.
 The FTS leg scores with Okapi **BM25** by default (term-frequency saturation +
 document-length normalization, with `OR`-disjunction summing per-term
 contributions). This is what lifted fused recall@10 from ~0.75 to **0.954** in the
-benchmark. It is the engine-wide `::fts` default — see
+benchmark. It is the engine-wide `::fts` default. See
 [Proximity searches](/docs/proximity-search#full-text-search-fts) for `score_kind`
 tuning (`k1`, `b`) and how to fall back to `tf_idf`/`tf`.
 
@@ -242,7 +234,7 @@ candidates[list_id, item, score] <- [
 
 <Callout type="note">
   Datalog can already _sum_ reciprocal contributions, but it cannot assign a
-  _rank position within a group_ — that intra-list ranking is the missing
+  _rank position within a group_ – that intra-list ranking is the missing
   primitive RRF supplies.
 </Callout>
 

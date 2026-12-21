@@ -5,7 +5,7 @@ import { TrackedLink } from "@/components/tracked-link";
 import { BENCHMARK_SWEEP } from "./data";
 
 export const metadata: Metadata = {
-  title: "Benchmarks · mnestic",
+  title: "Benchmarks",
   description:
     "Reproducible hybrid-recall benchmarks for mnestic 0.21.0 (RocksDB) against SQLite (sqlite-vec + FTS5), DuckDB (VSS + FTS), and LanceDB across 40,000 and 400,000 chunks.",
 };

@@ -1,14 +1,14 @@
 export const metadata = {
   title: "Beyond CozoScript",
   description:
-    "Embedding mnestic in your program: the Rust API and Python binding — parameterized scripts, transactions, callbacks, custom rules, hybrid search, read-only Cypher, atomic Parquet and Arrow copy-in, backup and restore.",
+    "Embedding mnestic in your program: the Rust API and Python binding – parameterized scripts, transactions, callbacks, custom rules, hybrid search, read-only Cypher, atomic Parquet and Arrow copy-in, backup and restore.",
 };
 
 # Beyond CozoScript
 
 Everything in the previous chapters flows through one call: hand the engine a
 CozoScript string, get a relation back. This page covers the rest of the
-embedding surface — the APIs that cannot return a relation (backups, change
+embedding surface – the APIs that cannot return a relation (backups, change
 streams), the ones that extend the engine from the host language (custom rules
 and aggregates), the Python binding, and the standalone server. mnestic is an
 embedded database: your program links the engine directly, and none of the
@@ -49,7 +49,7 @@ let db = DbInstance::new("sqlite", "./memory.db", "")?;
 | `"sqlite"` | `storage-sqlite` (in the default set) | Single-file persistence; also required for backup/restore. |
 | `"rocksdb"` | `storage-rocksdb` | The high-concurrency persistent backend; `path` is a directory. |
 | `"sled"` | `storage-sled` | Experimental; slower than SQLite for typical workloads, no time travel. Its `del()` never actually deleted until mnestic 0.12.1 (upstream #306). |
-| `"newrocksdb"` | `storage-new-rocksdb` | Experimental next-generation RocksDB backend; not part of any default build. It silently lost concurrent updates until mnestic 0.12.1 — conflict validation was never armed. |
+| `"newrocksdb"` | `storage-new-rocksdb` | Experimental next-generation RocksDB backend; not part of any default build. It silently lost concurrent updates until mnestic 0.12.1 – conflict validation was never armed. |
 | `"tikv"` | `storage-tikv` | Experimental distributed client; no time travel. `path` is ignored; `options` is JSON with `end_points` and `optimistic`. |
 
 `options` is ignored by every engine except `tikv` and `rocksdb`; pass `""` for
@@ -165,7 +165,7 @@ struct-update syntax so future options do not break your call sites.
 `set_default_query_timeout` and `set_default_query_mem_limit` arm Db-wide
 defaults that every subsequent query inherits (`None` clears one). Each
 effective budget is the **minimum** of its per-call value, in-script
-`:timeout`/`:mem_limit`, and Db default — a script can tighten a budget but
+`:timeout`/`:mem_limit`, and Db default – a script can tighten a budget but
 never escape the handle-wide guard. Either expiry aborts before commit, so a
 mutable script leaves no partial writes.
 
@@ -200,8 +200,8 @@ operator's kill.
 ### Holding a transaction open
 
 A single script is one transaction. To hold a transaction open across several
-round trips from your program — read, decide in host code, write, then commit
-— use `multi_transaction`:
+round trips from your program – read, decide in host code, write, then commit
+– use `multi_transaction`:
 
 ```rust
 pub fn multi_transaction(&self, write: bool) -> MultiTransaction
@@ -231,7 +231,7 @@ the server's `/transact` endpoints ride the same `MultiTransaction` wrapper.
 <Callout type="fork">
   **Check the result of `commit()`.** Before mnestic 0.12.1, `commit()` discarded
   the result the transaction thread sends back and returned `Ok(())` even when the
-  commit had **failed** — so a caller believed its data was durable when it was
+  commit had **failed** – so a caller believed its data was durable when it was
   not, and the server's `/transact` endpoint answered `200 {"ok": true}` for
   transactions that never committed. (`abort()` had the same shape;
   `run_script` on the same type always propagated correctly.) This was inherited
@@ -335,7 +335,7 @@ pub fn register_callback(
 ```
 
 Events are delivered on a [crossbeam](https://docs.rs/crossbeam) channel after
-the writing transaction **successfully commits** — you never observe a
+the writing transaction **successfully commits** – you never observe a
 rolled-back write. `capacity: None` gives an unbounded channel; `Some(n)`
 bounds it, and a full bounded channel blocks ordinary/legacy delivery (after its
 commit) until the consumer catches up, so size it for your consumer. The 0.19
@@ -365,7 +365,7 @@ db.unregister_callback(id); // returns true if the id was live
 ```
 
 Overwriting that row with strength `0.5` fires a second `Put` whose
-`old_rows` carries `["m5","m2",0.45]` — the replaced tuple — and removing it
+`old_rows` carries `["m5","m2",0.45]` – the replaced tuple – and removing it
 fires `(Rm, [["m5","m2"]], [["m5","m2",0.5]])`. If you drop the receiver, the
 engine unregisters the callback the next time it tries to send.
 
@@ -373,7 +373,7 @@ engine unregisters the callback the next time it tries to send.
   **The "only after a successful commit" contract is only actually honored since
   mnestic 0.12.1.** In the multi-statement transaction path
   (`run_multi_transaction`, and so the server's `/transact`), callbacks were
-  dispatched unconditionally after the commit attempt — so subscribers received
+  dispatched unconditionally after the commit attempt – so subscribers received
   `Put`/`Rm` events for rows that were **never committed**, and anything syncing
   off the change feed (a search mirror, an audit log, a cache) could silently
   diverge from the database. Inherited from upstream CozoDB; the single-statement
@@ -475,8 +475,8 @@ recursive rules, and the operation **must** then be an absorptive semilattice
 operation (idempotent, commutative, associative; `max`-like, not `sum`-like)
 or recursion will not converge to a well-defined answer.
 
-Noisy-or — the probability that at least one of several independent signals
-fires — is a combine no built-in covers. It is not idempotent, so it registers
+Noisy-or – the probability that at least one of several independent signals
+fires – is a combine no built-in covers. It is not idempotent, so it registers
 with `is_meet: false`:
 
 ```rust
@@ -530,7 +530,7 @@ where
 ```
 
 A registered dominance aggregate keeps, per group, every operand not dominated
-by another — the Pareto frontier under your own strict partial order, one
+by another – the Pareto frontier under your own strict partial order, one
 survivor per output row. `dominates` must be irreflexive and transitive, pure,
 and must not panic (debug builds probe irreflexivity and asymmetry and error
 loudly); it sees only the aggregated operand, so pack every field it inspects
@@ -540,8 +540,8 @@ exceeding it is a loud error, never a silent truncation.
 For plain componentwise dominance over numeric vectors you do not need to
 register anything: the built-in `pareto_min` / `pareto_max` aggregates
 (mnestic 0.11.1) cover it from every binding. Registration is for orders they
-cannot express. Epsilon-dominance, for example — "meaningfully cheaper and no
-worse" — thins a frontier of near-ties:
+cannot express. Epsilon-dominance, for example – "meaningfully cheaper and no
+worse" – thins a frontier of near-ties:
 
 ```rust
 // a dominates b when it is at least 0.05 cheaper AND no worse on quality
@@ -587,23 +587,24 @@ pub fn hybrid_search(&self, q: &HybridSearch) -> Result<NamedRows>
 
 `hybrid_search` runs an HNSW vector leg, a full-text leg, and optional
 graph-proximity legs, fuses them with Reciprocal Rank Fusion, and optionally
-diversifies with MMR — in one read-only, injection-safe call.
+diversifies with MMR – in one read-only, injection-safe call.
 `hybrid_search_script` returns the CozoScript it would run, for inspection.
 
 ```rust
-use cozo::HybridSearch;
+use cozo::{DbInstance, HybridSearch, NamedRows};
 
-let recalls = db.hybrid_search(&HybridSearch {
-    relation: "memory".into(),
-    vector_index: "semantic".into(),
-    query_vector: vec![0.7, 0.1, 0.6, 0.1], // from your embedder
-    vector_k: 4,
-    fts_index: "by_text".into(),
-    query_text: "compaction stalls".into(),
-    fts_k: 4,
-    limit: 5,
-    ..HybridSearch::default()
-})?;
+pub fn search(db: &DbInstance) -> Result<NamedRows, cozo::Error> {
+    let mut q = HybridSearch::default();
+    q.relation = "memory".into();
+    q.vector_index = Some("semantic".into());
+    q.query_vector = vec![0.7, 0.1, 0.6, 0.1];
+    q.vector_k = 4;
+    q.fts_index = Some("by_text".into());
+    q.query_text = "compaction stalls".into();
+    q.fts_k = 4;
+    q.limit = 5;
+    db.hybrid_search(&q)
+}
 ```
 
 ```
@@ -622,7 +623,7 @@ let recalls = db.hybrid_search(&HybridSearch {
 <Callout type="fork">
   Landed in mnestic 0.9.0 as an **alpha**, behind the off-by-default `cypher`
   Cargo feature (it adds no dependencies). The published PyPI wheel ships
-  without it. Datalog remains the native, full-power language — this is a
+  without it. Datalog remains the native, full-power language – this is a
   read-only on-ramp for evaluating the engine without learning CozoScript
   first.
 </Callout>
@@ -816,7 +817,7 @@ The backup file is itself a complete SQLite-backed mnestic database, produced
 from any backend; you can open it directly with the `sqlite` engine. Backup
 is only available when the `storage-sqlite` feature was on at compile time;
 the feature is in the default set and in all published wheels and binaries
-except wasm builds. If you store backups for future use, compress them — they
+except wasm builds. If you store backups for future use, compress them – they
 shrink a lot.
 
 - **`path`**: the path to write the backup into. When calling the server's
@@ -825,7 +826,7 @@ shrink a lot.
 ### `restore(self, path)`
 
 Restore the database from a backup (Rust: `restore_backup`). Must be called on
-an empty database — restoring into a database that already contains data is an
+an empty database – restoring into a database that already contains data is an
 error.
 
 This restores everything: you cannot choose what to restore.
@@ -851,7 +852,7 @@ more memory-efficient than `import_relations`.
   Triggers and callbacks are not run for direct imports. This path copies raw
   rows and maintains **no** indices at all: it refuses a destination relation
   that has B-tree indices (use `import_relations` there), and it will not
-  reject — but also will not maintain — HNSW/FTS/LSH indices, so rebuild those
+  reject – but also will not maintain – HNSW/FTS/LSH indices, so rebuild those
   after importing with [`::reindex`](/docs/system-ops#reindex-rel_name). Until
   mnestic 0.12.1 it stranded those indices **silently**: a restored backup
   returned nothing from hybrid retrieval, with no signal anywhere. It now warns,
@@ -869,7 +870,7 @@ more memory-efficient than `import_relations`.
 pip install mnestic
 ```
 
-The wheel embeds the whole engine — no server, no native toolchain. Since
+The wheel embeds the whole engine – no server, no native toolchain. Since
 mnestic 0.10.5 it bundles the RocksDB backend on every supported platform
 (the sdist stays SQLite-only, so the RocksDB engine is wheel-only). The
 `langchain-mnestic` and `llama-index-vector-stores-mnestic` packages layer
@@ -878,7 +879,7 @@ idiomatic integrations on top; see [Installation](/docs/install#python).
 ```python
 from mnestic import CozoDbPy
 
-db = CozoDbPy("mem", "", "{}")   # engine, path, options — like DbInstance::new
+db = CozoDbPy("mem", "", "{}")   # engine, path, options – like DbInstance::new
 
 db.run_script(
     ":create memory { id: String => kind: String, text: String, importance: Float }",
@@ -929,7 +930,7 @@ The rest of the surface, all verified against the published wheel:
 ## The standalone server
 
 `cozo-bin` wraps the same `DbInstance` in an HTTP server and a REPL. It is not
-published as a binary — build it from the
+published as a binary – build it from the
 [repository](https://github.com/shuruheel/mnestic):
 
 ```bash

@@ -30,7 +30,7 @@ const description =
 
 export const metadata: Metadata = {
   title: {
-    default: "mnestic — a relational-graph-vector engine for machine memory",
+    default: "mnestic | Embedded Datalog database for hybrid search",
     template: "%s · mnestic",
   },
   description,
@@ -51,7 +51,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://mnesticdb.com"),
   alternates: { canonical: "/" },
   openGraph: {
-    title: "mnestic — a relational-graph-vector engine for machine memory",
+    title: "mnestic | Embedded Datalog database for hybrid search",
     description,
     siteName: "mnestic",
     type: "website",
