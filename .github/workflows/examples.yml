@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --only-binary=:all: mnestic==0.21.0
+      - run: python -m pip install --only-binary=':all:' mnestic==0.21.0
       - run: python public/recall.py
       - run: python public/history.py
       - run: python scripts/check-rust-examples.py
