@@ -14,7 +14,7 @@ const DOCS = "/docs";
 const CRATE = "https://crates.io/crates/mnestic";
 const UPSTREAM = "https://github.com/cozodb/cozo";
 
-function Script({ name }: { name: "history" | "recall" }) {
+function Script({ name }: { name: "history" | "recall" | "impact" }) {
   const script = readFileSync(`public/${name}.py`, "utf8");
   return (
     <details className="mt-5 min-w-0 rounded-lg border bg-ink-2">
@@ -42,9 +42,14 @@ const medMn = medBench.engines.find((x) => x.id === "mnestic")!;
 const medDd = medBench.engines.find((x) => x.id === "duckdb")!;
 const medSq = medBench.engines.find((x) => x.id === "sqlite")!;
 
-const methods = [
-  ["One call", medMn.nativeP50Ms, medMn.nativeRecallAt10],
-  ["Three calls", medMn.p50Ms, medMn.recallAt10],
+const medLd = medBench.engines.find((x) => x.id === "lancedb")!;
+
+const engines = [
+  { name: "mnestic", how: "One call, three signals", ms: medMn.nativeP50Ms, recall: medMn.nativeRecallAt10, us: true },
+  { name: "mnestic", how: "Three calls, combined by the application", ms: medMn.p50Ms, recall: medMn.recallAt10, us: true },
+  { name: "DuckDB", how: "Three calls, combined by the application", ms: medDd.p50Ms, recall: medDd.recallAt10 },
+  { name: "SQLite", how: "Three calls, combined by the application", ms: medSq.p50Ms, recall: medSq.recallAt10 },
+  { name: "LanceDB", how: "One call, no graph search", ms: medLd.nativeP50Ms, recall: medLd.nativeRecallAt10 },
 ];
 
 const comparisonRows = [
@@ -120,8 +125,8 @@ export default function Home() {
               Hybrid search inside your application.
             </h1>
             <p className="mt-5 text-lg leading-relaxed text-paper-dim">
-              Combine vector similarity, keyword matches and graph paths in one transaction.
-              See which signals put each result at the top.
+              Combine vector similarity, keyword matches and graph paths in one call.
+              There is no server to run, and your data stays on the machine.
             </p>
             <div className="mt-7 max-w-md">
               <Command command="pip install mnestic" />
@@ -174,32 +179,32 @@ logs semantic`}</code></pre>
 
         <div className="rule" />
         <section id="bench" className="scroll-mt-16 py-16">
-          <h2 className={H2}>Recall and latency at 400,000 chunks.</h2>
+          <h2 className={H2}>Five times faster than DuckDB at similar recall.</h2>
           <p className={`mt-5 ${LEAD}`}>
-            The same 1,000 queries ran against 100,000 entities on RocksDB with power-loss durability.
-            One call fuses the signals inside mnestic. Three calls combine their rankings in the application.
+            Each engine ran the same 1,000 queries over 400,000 chunks and 100,000 entities. DuckDB and SQLite have no
+            single call for all three signals, so the application combines their results.
           </p>
           <table className="mt-8 w-full text-left text-sm sm:text-base">
             <thead className="text-paper-dim">
               <tr className="border-b border-line-bright">
-                <th scope="col" className="pb-3 font-normal">Method</th>
+                <th scope="col" className="pb-3 font-normal">Engine</th>
                 <th scope="col" className="pb-3 text-right font-normal">Median</th>
-                <th scope="col" className="pb-3 text-right font-normal">Recall@10</th>
+                <th scope="col" className="pb-3 pl-4 text-right font-normal">Recall@10</th>
               </tr>
             </thead>
-            <tbody>{methods.map(([method, latency, recall]) => (
-              <tr className="border-b" key={method}>
-                <th scope="row" className="py-5 font-medium">{method}</th>
-                <td className="text-right font-mono text-synapse sm:text-2xl">{latency} ms</td>
+            <tbody>{engines.map(({ name, how, ms, recall, us }) => (
+              <tr className="border-b" key={name + how}>
+                <th scope="row" className="py-4 pr-3 font-medium">
+                  {name}<span className="block text-sm font-normal text-paper-dim">{how}</span>
+                </th>
+                <td className={`whitespace-nowrap text-right font-mono sm:text-2xl ${us ? "text-synapse" : ""}`}>{ms} ms</td>
                 <td className="text-right font-mono sm:text-2xl">{recall}</td>
               </tr>
             ))}</tbody>
           </table>
           <p className="mt-5 max-w-3xl text-sm leading-relaxed text-paper-dim">
-            At 20 writes per second, p99 query time was {medMn.mixedQueryP99Ms} ms. Probes found newly written rows
-            in {medMn.mixedRywFused} of fused searches and {medMn.mixedRywVector} of approximate vector searches.
-            SQLite had faster durable upserts ({medSq.upsertP50Ms} ms median against {medMn.upsertP50Ms} ms)
-            and DuckDB had faster standalone vector search ({medDd.legVectorP50Ms} ms against {medMn.legVectorP50Ms} ms).
+            Other engines win on single operations. SQLite had faster durable upserts ({medSq.upsertP50Ms} ms against{" "}
+            {medMn.upsertP50Ms} ms) and DuckDB had faster vector search alone ({medDd.legVectorP50Ms} ms against {medMn.legVectorP50Ms} ms).
           </p>
           <p className={`mt-4 ${NOTE}`}>Synthetic text-derived embeddings · median reference run {medBench.medianRunId} · {medBench.medianCpuModel}</p>
           <div className="mt-6 flex flex-wrap gap-5 text-sm text-synapse">
@@ -213,21 +218,40 @@ logs semantic`}</code></pre>
         </section>
 
         <div className="rule" />
+        <section id="datalog" className="grid scroll-mt-16 gap-8 py-16 lg:grid-cols-2 lg:gap-16">
+          <div>
+            <h2 className={H2}>What breaks if Postgres fails?</h2>
+            <p className="mt-5 leading-relaxed text-paper-dim">
+              Two Datalog rules follow a chain of dependencies to any depth. The first finds services that need the
+              failed one. The second repeats the search for each service it finds.
+            </p>
+            <Link className="mt-5 inline-block text-sm text-synapse hover:underline" href="/docs/tutorial">Learn Datalog in the tutorial →</Link>
+          </div>
+          <div className="min-w-0">
+            <pre className="rounded-lg border bg-ink-2 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap sm:text-sm [overflow-wrap:anywhere]"><code>{`affected[service] := *depends_on{service, needs: $failed}
+affected[service] := affected[broken],
+                     *depends_on{service, needs: broken}
+?[service] := affected[service]`}</code></pre>
+            <p className="mt-4 font-mono text-sm text-synapse">auth, billing, checkout, storefront</p>
+            <Script name="impact" />
+          </div>
+        </section>
+
+        <div className="rule" />
         <section className="grid gap-8 py-16 lg:grid-cols-2 lg:gap-16">
           <div>
             <h2 className={H2}>What did we know in June about September?</h2>
             <p className="mt-5 leading-relaxed text-paper-dim">
-              A forecast can refer to September even if you record it in December.
-              CozoDB tracks when a fact applies. Mnestic adds the time of the commit, so you can
-              query the same September forecast before and after the write.
+              A belief about September can be recorded in December. CozoDB tracks when a fact applies.
+              Mnestic adds the time of the commit, so you can ask what the database held on any earlier date.
             </p>
             <Link className="mt-5 inline-block text-sm text-synapse hover:underline" href="/docs/time-travel">Query both time axes →</Link>
           </div>
           <div className="min-w-0">
-            <p className="label">Valid on September 1, 2026</p>
+            <p className="label">Confidence that the Q3 pipeline is healthy</p>
             <dl className="mt-4 divide-y rounded-lg border bg-ink-2 text-sm">
-              <div className="flex justify-between gap-3 p-5"><dt>Recorded by June 30</dt><dd className="font-mono text-paper-faint">[]</dd></div>
-              <div className="flex justify-between gap-3 p-5"><dt>After the new forecast</dt><dd className="font-mono text-synapse">[[0.35]]</dd></div>
+              <div className="flex justify-between gap-3 p-5"><dt>As recorded by June 30</dt><dd className="text-paper-faint">No record</dd></div>
+              <div className="flex justify-between gap-3 p-5"><dt>As recorded now</dt><dd className="font-mono text-synapse">0.35</dd></div>
             </dl>
             <Script name="history" />
           </div>
@@ -249,7 +273,12 @@ logs semantic`}</code></pre>
 
 fn main() -> Result<(), cozo::Error> {
     let db = DbInstance::new("mem", "", "{}")?;
-    let rows = db.run_default("?[x] <- [[1], [2]]")?;
+    let rows = db.run_default(
+        "needs[a, b] <- [['billing', 'auth'], ['auth', 'postgres']]
+         down[s] := needs[s, 'postgres']
+         down[s] := down[x], needs[s, x]
+         ?[s] := down[s]",
+    )?;
     println!("{:?}", rows.rows);
     Ok(())
 }`}</code></pre>
@@ -261,10 +290,10 @@ fn main() -> Result<(), cozo::Error> {
         <section id="fork" className="scroll-mt-16 py-16">
           <h2 className={H2}>A maintained fork of CozoDB.</h2>
           <div className="mt-6 grid gap-8 text-paper-dim lg:grid-cols-2 lg:gap-16">
-            <p>Mnestic builds on CozoDB’s recursive rules and search indexes. Version 0.21 keeps
-              full-text statistics on disk and changes how new vector indexes store their data.
-              Older engines cannot read the new layout. Check the <Link className="text-synapse hover:underline"
-              href="/docs/release-notes">upgrade notes</Link> before rebuilding an index.</p>
+            <p>Mnestic keeps CozoDB’s Datalog and storage design and adds one-call hybrid search, commit-time
+              history and regular releases. Before upgrading an existing database, read
+              the <Link className="text-synapse hover:underline" href="/docs/release-notes">upgrade notes</Link>.
+              Older engines cannot read indexes built with 0.21.</p>
             <p><a className="text-synapse hover:underline" href="https://mindgraph.cloud/">MindGraph</a> uses mnestic
               to connect source passages to decisions and retrieve them for AI agents. Embed the engine
               directly when you want to define your own schema and control storage in your application.</p>
