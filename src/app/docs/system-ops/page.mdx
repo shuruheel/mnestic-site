@@ -337,6 +337,13 @@ functions, index-time filters — are documented in
   [HNSW layout v2](/docs/proximity-search#hnsw-layout-v2-0210).
 </Callout>
 
+<Callout type="fork">
+  Since mnestic 0.22.0, `deferred_maintenance: true` (with an optional
+  `pending_cap`) makes inserts of new rows cheap by keeping them in a pending
+  list that every search reads and a background worker folds into the graph.
+  See [Deferred maintenance](/docs/proximity-search#deferred-maintenance-0220).
+</Callout>
+
 ### `::fts create` / `::fts drop`
 
 Manage full-text search indices. A full-text index lets a query match stored
@@ -381,10 +388,145 @@ each one's full configuration. With the four indexes above in place:
 
 ```
 ['by_kind',  'normal', ['memory:by_kind'],  {'indices': [1, 0]}]
-['semantic', 'hnsw',   ['memory:semantic'], {'distance': 'Cosine', 'dtype': 'F32', 'ef_construction': 50, 'extend_candidates': false, 'keep_pruned_connections': false, 'layout_version': 2, 'level_multiplier': 0.36067376022224085, 'm_max': 16, 'm_max0': 32, 'm_neighbours': 16, 'vec_dim': 4, 'vec_fields': [5]}]
+['semantic', 'hnsw',   ['memory:semantic'], {'deferred_maintenance': false, 'distance': 'Cosine', 'dtype': 'F32', 'ef_construction': 50, 'extend_candidates': false, 'keep_pruned_connections': false, 'layout_version': 2, 'level_multiplier': 0.36067376022224085, 'm_max': 16, 'm_max0': 32, 'm_neighbours': 16, 'pending_cap': 0, 'vec_dim': 4, 'vec_fields': [5]}]
 ['by_text',  'fts',    ['memory:by_text'],  {'extractor': 'text', 'tokenizer': {'args': [], 'name': 'Simple'}, 'tokenizer_filters': [{'args': [], 'name': 'Lowercase'}]}]
 ['dedup',    'lsh',    ['memory:dedup', 'memory:dedup:inv'], {'extractor': 'text', 'n_bands': 20, 'n_gram': 1, 'n_rows_in_band': 10, 'num_perm': 200, 'threshold': 0.7, 'tokenizer': {'args': [], 'name': 'Simple'}, 'tokenizer_filters': [{'args': [], 'name': 'Lowercase'}]}]
 ```
+
+Since mnestic 0.22.0 an HNSW entry also reports `deferred_maintenance` and
+`pending_cap` (`0` when the option is off); see
+[Deferred maintenance](/docs/proximity-search#deferred-maintenance-0220).
+
+### `::hnsw verify <REL_NAME>:<INDEX_NAME>`
+
+<Callout type="fork">
+  Specific to mnestic 0.22.0, not present in upstream CozoDB.
+</Callout>
+
+Check one HNSW index for damage without changing it. The check compares the
+index with its base relation (every indexed vector present and current, no
+vertex without a row) and walks its structure (reverse edges, layer
+contiguity, degree caps, the entry point, reachability), then reports
+everything it finds rather than stopping at the first problem. It finds the
+damage behind CozoDB's "Cannot find compound key for HNSW" (cozodb/cozo#232),
+vectors that bulk imports left out of an index or changed under it
+(cozodb/cozo#231), broken reverse edges that make the next `:rm` fail,
+unreadable records, a manifest that disagrees with the stored layout, and
+records it does not recognise. A worked example, from a bulk import to a
+clean index, is in
+[Proximity search](/docs/proximity-search#checking-an-index-with-hnsw-verify-0220).
+
+```prolog
+::hnsw verify memory:semantic
+```
+
+```
+['memory:semantic', 'info', 'hnsw.summary', null, null, null, 'clean', 'none', {'base_rows_checked': 8, 'diverse_prefix_checked': 0, 'edges': 34, 'elapsed_ms': 0.488954, 'entry_point': [['m4'], 'v', -1], 'errors': 0, 'findings_returned': 0, 'findings_total': 0, 'index_records_checked': 45, 'infos': 0, 'layer0_vertices': 8, 'layout_version': 2, 'limit': 100, 'orphans': 0, 'pending_records': 0, 'rev_rows': 34, 'status': 'clean', 'top_layer': -1, 'truncated': false, 'unreachable': 0, 'vertex_records': 10, 'warnings': 0}]
+```
+
+A healthy index returns only the summary row, reading `clean`. The graph is
+built with random level assignment, so your `edges`, `entry_point` and
+`elapsed_ms` will differ.
+
+The one option is `limit`, the most findings returned (default 100, from 0 to
+100,000; a `$param` works). The summary still counts every finding, and its
+`action` accounts for the ones left out:
+
+```prolog
+::hnsw verify memory:semantic { limit: 10 }
+```
+
+Any other option is an error
+(`` Invalid option for `::hnsw verify`: depth (supported: limit) ``), as is naming an index that is not HNSW
+(`eval::hnsw_index_not_found`, whose help lists the relation's HNSW indexes).
+
+**Output.** Nine columns, in this order:
+
+| Column | Finding row | Summary row |
+| --- | --- | --- |
+| `index` | `rel:idx` | `rel:idx` |
+| `severity` | `error` (some reads or writes fail or return wrong results), `warning` (recall or maintenance degraded; reads are correct) or `info` | `info` |
+| `code` | a stable finding code, below | `hnsw.summary` |
+| `layer` | the record's layer (`0` is the bottom, upper layers are negative) | `null` |
+| `vertex` | the vertex as `[[key…], field, sub_index]` (`sub_index` is `-1` for a plain vector column), or the raw bytes when the stored key does not decode | `null` |
+| `other` | the second vertex of an edge finding, same shape | `null` |
+| `detail` | one sentence | `clean`, or `N error(s), M warning(s)`, plus `` ; showing K of T findings (raise `limit` to see more) `` when truncated |
+| `action` | `reindex` (run `::reindex <REL_NAME>`), `inspect` (needs a human decision) or `none` | the strongest action over all errors and warnings, including those cut by `limit` |
+| `stats` | `null` | the statistics below |
+
+The summary comes first; findings follow, errors before warnings before info,
+each group ordered by code, layer and vertex. The summary's `stats` object
+holds `status` (`clean`, `warnings` or `errors`), `layout_version`,
+`layer0_vertices`, `vertex_records`, `edges`, `rev_rows` (`0` on layout 1),
+`top_layer`, `entry_point`, `unreachable` (layer-0 vertices that no walk over
+layer-0 edges from the entry point reaches, the rows even an exhaustive search
+cannot return), `orphans` (layer-0 vertices with no layer-0 in-edge),
+`base_rows_checked`, `index_records_checked`, `pending_records` (rows waiting
+in a [deferred index](/docs/proximity-search#deferred-maintenance-0220)'s
+pending list), `diverse_prefix_checked`, `errors`, `warnings`, `infos`,
+`findings_total`, `findings_returned`, `limit`, `truncated` and `elapsed_ms`.
+
+**Finding codes.**
+
+| Code | Severity | Action | Meaning |
+| --- | --- | --- | --- |
+| `hnsw.missing_vertex` | error | reindex | A base row (passing the index filter) holds a vector the index does not contain; search never returns it. |
+| `hnsw.stale_vector` | error | reindex | The index holds an older version of a row's vector, or a vertex's vector differs between layers. |
+| `hnsw.vertex_without_row` | error | reindex | A layer-0 vertex has no current base row passing the filter. |
+| `hnsw.dangling_neighbour` | error | reindex | A neighbour entry names a vertex with no record on that layer. |
+| `hnsw.layer_gap` | error | reindex | A vertex on an upper layer is missing from the layer below it. |
+| `hnsw.rev_missing` | error | reindex | A forward edge has no reverse-edge record. |
+| `hnsw.rev_extra` | error | reindex | A reverse-edge record has no forward edge. |
+| `hnsw.undecodable` | error | reindex | A stored key or value does not decode. The check continues past it. |
+| `hnsw.layout_mismatch` | error | reindex | The index's manifest disagrees with the stored layout. Reported alone. |
+| `hnsw.unknown_subspace` | error | inspect | A record under a key tag this engine does not define, possibly written by a newer engine. |
+| `hnsw.pending_in_graph` | error | reindex | Deferred index: a row is both in the graph and in the pending list. |
+| `hnsw.pending_stale` | error | reindex | Deferred index: a pending entry's vectors differ from its row's current vectors. |
+| `hnsw.pending_without_row` | error | reindex | Deferred index: a pending entry whose row no longer exists. |
+| `hnsw.pending_unexpected` | error | reindex | Pending entries on an index without deferred maintenance; searches ignore them. |
+| `hnsw.canary_invalid` | warning | reindex | The entry-point record is missing, present in an empty index, on the wrong layer, or names a vertex not on the top layer. |
+| `hnsw.degree_over_cap` | warning | reindex | A vertex has more links than `m` (upper layers) or `2 * m` (layer 0) allow. |
+| `hnsw.malformed_adjacency` | warning | reindex | A neighbour list is unsorted, links a vertex to itself, or repeats a neighbour. |
+| `hnsw.diverse_prefix_invalid` | warning | reindex | A neighbour list marked as diverse is not diverse under the current vectors. |
+| `hnsw.orphan` | warning | reindex | A layer-0 vertex has no layer-0 in-edge. |
+| `hnsw.unreachable` | warning | reindex | A layer-0 vertex that no path from the entry point reaches (orphans are reported as `hnsw.orphan` instead). |
+| `hnsw.pending_over_cap` | warning | reindex | More pending entries than `pending_cap`. Results stay right; searches scan more. |
+| `hnsw.limited_verification` | info | reindex | Layout 1: a reduced check. `::reindex` upgrades the index to layout 2. |
+
+A layout 1 index gets the reduced check and says so:
+
+```prolog
+::hnsw verify memory:legacy
+```
+
+```
+['memory:legacy', 'info', 'hnsw.summary',               null, null, null, 'clean', 'none', {'base_rows_checked': 8, 'diverse_prefix_checked': 0, 'edges': 36, 'elapsed_ms': 0.635187, 'entry_point': [['m2'], 'v', -1], 'errors': 0, 'findings_returned': 1, 'findings_total': 1, 'index_records_checked': 47, 'infos': 1, 'layer0_vertices': 8, 'layout_version': 1, 'limit': 100, 'orphans': 0, 'pending_records': 0, 'rev_rows': 0, 'status': 'clean', 'top_layer': -2, 'truncated': false, 'unreachable': 0, 'vertex_records': 10, 'warnings': 0}]
+['memory:legacy', 'info', 'hnsw.limited_verification', null, null, null, 'layout v1: checks vertex presence and vectors, degree caps, dangling edges, layer contiguity and reachability only; `::reindex` upgrades the index to layout v2', 'reindex', null]
+```
+
+(`memory:legacy` was created with the same options as `memory:semantic` plus
+`layout: 1`; its statistics will differ on your run too.)
+
+**How it runs.** On its own, the check always runs on a read transaction (a
+pinned snapshot on RocksDB) with no writer admission and no relation locks,
+so it works in read-only scripts and does not hold up writers. Inside an
+imperative script it runs on that script's transaction and sees its
+uncommitted writes. It never writes. It needs the same access level as reading
+`<REL_NAME>:<INDEX_NAME>`, and the query time and memory budgets stop it with
+the usual `eval::timeout` or `eval::mem_budget_exceeded` (no partial result).
+`::kill` cannot reach it, since system ops are not listed in `::running`.
+From Rust, `DbInstance::verify_hnsw_index(relation, index, limit)` returns the
+same rows.
+
+It does not yet detect stale stored edge distances, and its damage tests use a
+plain relation with one vector column: on `TxTime` relations, list-of-vector
+columns and filtered indexes it has been tested only on healthy indexes.
+
+Damaged index bytes no longer panic the operations that meet them (mnestic
+0.22.0): a search, a write's index maintenance, a deferred drain, a Datalog
+read of the index relation or an export fails with `hnsw::index_damaged`,
+whose help reads "run `::hnsw verify <index>` to list the damage, then
+`::reindex <relation>` to rebuild the index".
 
 ### `::reindex <REL_NAME>`
 
@@ -401,9 +543,9 @@ index's contents have drifted from its base relation:
 ```
 
 ```
-['semantic', 'hnsw', 3]
-['by_text',  'fts',  3]
-['dedup',    'lsh',  3]
+['by_text',  'fts',  8]
+['dedup',    'lsh',  8]
+['semantic', 'hnsw', 8]
 ```
 
 One row per rebuilt index — its name, its kind, and the number of base rows it
@@ -421,6 +563,9 @@ was rebuilt from. Reach for it in these situations:
 - **After a bulk load.** `import_relations` and `import_from_backup` do not
   maintain these indexes — that is what makes them fast — so rows they load stay
   invisible to vector, text and similarity search until a rebuild.
+- **When [`::hnsw verify`](#hnsw-verify-rel_nameindex_name) reports an error or
+  a warning** (mnestic 0.22.0). Its `action` column says `reindex` for every
+  finding a rebuild fixes.
 - **To move an HNSW index to layout v2** (mnestic 0.21.0). `::reindex` always
   rebuilds HNSW indexes in the packed v2 layout, which 0.20.0 and earlier cannot
   read; skip it on a database an older engine must still use. See
@@ -435,6 +580,9 @@ recreating it by hand silently recomputes that geometry from defaults and hands
 back an index with a different recall profile than the one you asked for. Rows
 are re-derived from the base relation through index maintenance using the stored
 configuration. HNSW remains approximate; rebuild is not an exact-recall guarantee.
+An index with [deferred maintenance](/docs/proximity-search#deferred-maintenance-0220)
+keeps `deferred_maintenance` and `pending_cap`, and the rebuild empties its
+pending list by putting every row in the graph (mnestic 0.22.0).
 
 <Callout type="warning">
   `::reindex` is a **maintenance operation, not an online one.** It runs in one

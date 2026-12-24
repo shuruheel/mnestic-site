@@ -1,0 +1,139 @@
+# Examples for the index sections of the system-ops page (::index/::hnsw/::fts/::lsh
+# create, ::indices, ::hnsw verify, ::reindex), in page order, after the shared seed.
+# Other sections of the page are not covered by this file.
+:create memory { id: String => kind: String, text: String, importance: Float, at: Float, v: <F32; 4> }
+;;;
+?[id, kind, text, importance, at, v] <- [
+  ['m1', 'note',     'Maya prefers pull requests under 400 lines',                0.6,  1751328000.0, [0.1, 0.9, 0.1, 0.1]],
+  ['m2', 'decision', 'Chose RocksDB over sled for the write path',                0.9,  1751414400.0, [0.9, 0.1, 0.2, 0.1]],
+  ['m3', 'note',     'Nightly compaction stalls search-service around 03:00',    0.7,  1751500800.0, [0.6, 0.1, 0.8, 0.1]],
+  ['m4', 'insight',  'Compaction stalls correlate with oversized SST files',      0.8,  1751587200.0, [0.7, 0.1, 0.7, 0.1]],
+  ['m5', 'decision', 'Cap SST file size at 128 MB',                               0.85, 1751673600.0, [0.8, 0.1, 0.4, 0.1]],
+  ['m6', 'note',     'Sam owns the Postgres connector',                           0.5,  1751760000.0, [0.1, 0.8, 0.1, 0.5]],
+  ['m7', 'note',     'The Postgres connector timeout is 30 seconds',              0.4,  1751846400.0, [0.1, 0.2, 0.2, 0.9]],
+  ['m8', 'insight',  'Slow connector queries trace to a missing tenant_id index', 0.75, 1751932800.0, [0.2, 0.1, 0.5, 0.8]],
+]
+:put memory { id => kind, text, importance, at, v }
+;;;
+:create entity { id: String => name: String, kind: String }
+;;;
+?[id, name, kind] <- [
+  ['e_rocksdb', 'RocksDB',        'tool'],
+  ['e_pg',      'Postgres',       'tool'],
+  ['e_maya',    'Maya',           'person'],
+  ['e_sam',     'Sam',            'person'],
+  ['e_search',  'search-service', 'project'],
+]
+:put entity { id => name, kind }
+;;;
+:create mentions { memory: String, entity: String }
+;;;
+?[memory, entity] <- [
+  ['m1', 'e_maya'],
+  ['m2', 'e_rocksdb'],
+  ['m3', 'e_search'],
+  ['m4', 'e_rocksdb'],
+  ['m5', 'e_rocksdb'],
+  ['m6', 'e_sam'], ['m6', 'e_pg'],
+  ['m7', 'e_pg'],
+  ['m8', 'e_pg'],
+]
+:put mentions { memory, entity }
+;;;
+:create recalls { from: String, to: String => strength: Float }
+;;;
+?[from, to, strength] <- [
+  ['m1', 'm2', 0.2],
+  ['m2', 'm3', 0.6],
+  ['m2', 'm5', 0.4],
+  ['m3', 'm4', 0.9],
+  ['m4', 'm5', 0.85],
+  ['m6', 'm7', 0.5],
+  ['m7', 'm8', 0.7],
+  ['m8', 'm5', 0.3],
+]
+:put recalls { from, to => strength }
+
+;;;
+# ::index create
+::index create memory:by_kind { kind, id }
+
+;;;
+# ::columns on the index
+::columns memory:by_kind
+
+;;;
+# ::hnsw create
+::hnsw create memory:semantic {
+    dim: 4,
+    dtype: F32,
+    fields: [v],
+    distance: Cosine,
+    m: 16,
+    ef_construction: 50
+}
+
+;;;
+# ::fts create
+::fts create memory:by_text {
+    extractor: text,
+    tokenizer: Simple,
+    filters: [Lowercase]
+}
+
+;;;
+# ::lsh create
+::lsh create memory:dedup {
+    extractor: text,
+    tokenizer: Simple,
+    filters: [Lowercase],
+    n_perm: 200,
+    target_threshold: 0.7
+}
+
+;;;
+# ::indices
+::indices memory
+
+;;;
+# ::hnsw verify (clean summary)
+::hnsw verify memory:semantic
+
+;;;
+# ::hnsw verify with limit
+::hnsw verify memory:semantic { limit: 10 }
+
+;;;
+# Not on the page: an unknown option is an error
+#!expect_error
+::hnsw verify memory:semantic { depth: 2 }
+
+;;;
+# Not on the page: a non-HNSW index name is an error
+#!expect_error
+::hnsw verify memory:by_text
+
+;;;
+# Not on the page: memory:legacy, described in prose
+::hnsw create memory:legacy {
+    dim: 4,
+    dtype: F32,
+    fields: [v],
+    distance: Cosine,
+    m: 16,
+    ef_construction: 50,
+    layout: 1
+}
+
+;;;
+# ::hnsw verify on a layout 1 index
+::hnsw verify memory:legacy
+
+;;;
+# Not on the page: drop it so ::reindex shows the three indexes
+::hnsw drop memory:legacy
+
+;;;
+# ::reindex
+::reindex memory
+

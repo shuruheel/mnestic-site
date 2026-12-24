@@ -71,7 +71,7 @@
     }, q = vec([0.7, 0.1, 0.6, 0.1]), d = round(dist * 1000) / 1000
 
 ;;;
-# Page prolog block 9
+# Page prolog block 10
 ?[to_id, d] := *memory:semantic{ layer: 0, fr_id: 'm4', to_id, dist },
     to_id != 'm4',
     d = round(dist * 1000) / 1000
@@ -79,11 +79,90 @@
 :order d
 
 ;;;
-# Page prolog block 10
+# Page prolog block 11
+:create observation { id: String => text: String, v: <F32; 4> }
+
+;;;
+# Page prolog block 12
+::hnsw create observation:near {
+    dim: 4,
+    dtype: F32,
+    fields: [v],
+    distance: Cosine,
+    m: 16,
+    ef_construction: 50,
+    deferred_maintenance: true,
+    pending_cap: 256,
+}
+
+;;;
+# Page prolog block 13
+?[id, text, v] <- [
+    ['o1', 'search-service p99 hit 2.1 s during compaction', [0.6, 0.1, 0.8, 0.1]],
+    ['o2', 'Maya asked for smaller pull requests again',     [0.1, 0.9, 0.1, 0.1]],
+]
+:put observation { id => text, v }
+
+;;;
+# Page prolog block 14
+?[id, d] := ~observation:near{ id |
+        query: q,
+        k: 2,
+        ef: 50,
+        bind_distance: dist,
+    }, q = vec([0.7, 0.1, 0.6, 0.1]), d = round(dist * 1000) / 1000
+
+:order d
+
+;;;
+# Page prolog block 15
+{
+    ?[id, text, v] <- [['o3', 'Compaction finished at 03:40', [0.7, 0.1, 0.6, 0.1]]]
+    :put observation { id => text, v }
+}
+{
+    ?[id, d] := ~observation:near{ id |
+            query: q,
+            k: 1,
+            ef: 50,
+            bind_distance: dist,
+        }, q = vec([0.7, 0.1, 0.6, 0.1]), d = round(dist * 1000) / 1000
+}
+
+;;;
+# Page prolog block 16
+#!expect_error
+::hnsw create observation:other {
+    dim: 4,
+    fields: [v],
+    m: 16,
+    ef_construction: 50,
+    pending_cap: 256,
+}
+
+;;;
+# Not on the page: the page describes this import_relations load in prose.
+# `#!import <json>` is a doc_check extension (see the PR description).
+#!import {"observation": {"headers": ["id", "text", "v"], "rows": [["o4", "Disk usage on search-service at 81%", [0.5, 0.1, 0.7, 0.3]]]}}
+
+;;;
+# Page prolog block 17
+::hnsw verify observation:near
+
+;;;
+# Page prolog block 18
+::reindex observation
+
+;;;
+# Page prolog block 19
+::hnsw verify observation:near
+
+;;;
+# Page prolog block 20
 ::hnsw drop memory:semantic
 
 ;;;
-# Page prolog block 11
+# Page prolog block 21
 ::fts create memory:by_text {
     extractor: text,
     tokenizer: Simple,
@@ -91,7 +170,7 @@
 }
 
 ;;;
-# Page prolog block 12
+# Page prolog block 22
 ?[id, text, s] := ~memory:by_text{ id, text |
         query: 'compaction stalls',
         k: 5,
@@ -101,7 +180,7 @@
 :order -s
 
 ;;;
-# Page prolog block 13
+# Page prolog block 23
 #!params {"query":"compaction stalls","allowed":["m3","m4"]}
 ?[id, s] := ~memory:by_text{ id |
         query: $query,
@@ -111,7 +190,7 @@
     }
 
 ;;;
-# Page prolog block 14
+# Page prolog block 24
 ?[id, text, s] := ~memory:by_text{ id, text, importance |
         query: 'compaction stalls',
         k: 5,
@@ -120,37 +199,37 @@
     }, s = round(score * 1000) / 1000
 
 ;;;
-# Page prolog block 15
+# Page prolog block 26
 ?[id, s] := ~memory:by_text{ id | query: 'connector OR compaction', k: 10, bind_score: score },
     s = round(score * 1000) / 1000
 
 :order -s
 
 ;;;
-# Page prolog block 16
+# Page prolog block 27
 ?[id, text] := ~memory:by_text{ id, text | query: 'connector NOT timeout', k: 10 }
 
 :order id
 
 ;;;
-# Page prolog block 17
+# Page prolog block 28
 ?[id, text] := ~memory:by_text{ id, text | query: 'compact*', k: 10 }
 
 :order id
 
 ;;;
-# Page prolog block 18
+# Page prolog block 29
 ?[id, text] := ~memory:by_text{ id, text | query: 'NEAR/3(connector timeout)', k: 10 }
 
 ;;;
-# Page prolog block 19
+# Page prolog block 30
 ?[id, s] := ~memory:by_text{ id | query: 'compaction^2.0 OR connector', k: 10, bind_score: score },
     s = round(score * 1000) / 1000
 
 :order -s
 
 ;;;
-# Page prolog block 20
+# Page prolog block 31
 ?[id, s] := ~memory:by_text{ id |
         query: 'compaction stalls',
         k: 5,
@@ -163,7 +242,7 @@
 :order -s
 
 ;;;
-# Page prolog block 21
+# Page prolog block 32
 ?[id, s] := ~memory:by_text{ id |
         query: 'compaction stalls',
         k: 5,
@@ -174,11 +253,11 @@
 :order -s
 
 ;;;
-# Page prolog block 23
+# Page prolog block 34
 ::fts drop memory:by_text
 
 ;;;
-# Page prolog block 24
+# Page prolog block 35
 ::lsh create memory:dup {
     extractor: text,
     tokenizer: Simple,
@@ -189,24 +268,24 @@
 }
 
 ;;;
-# Page prolog block 25
+# Page prolog block 36
 ?[id, text] := ~memory:dup{ id, text |
         query: 'The Postgres connector timeout is 30 seconds by default',
         k: 3,
     }
 
 ;;;
-# Page prolog block 26
+# Page prolog block 37
 ?[id, text] := ~memory:dup{ id, text |
         query: 'Compaction sometimes stalls the search service',
     }
 
 ;;;
-# Page prolog block 29
+# Page prolog block 40
 ::lsh drop memory:dup
 
 ;;;
-# Page prolog block 30
+# Page prolog block 41
 ::fts create memory:trigram {
     extractor: text,
     tokenizer: NGram(3),
@@ -214,7 +293,7 @@
 }
 
 ;;;
-# Page prolog block 31
+# Page prolog block 42
 ::fts create memory:by_text_en {
     extractor: text,
     tokenizer: Simple,
@@ -222,7 +301,7 @@
 }
 
 ;;;
-# Page prolog block 32
+# Page prolog block 43
 ?[id, text] := ~memory:by_text_en{ id, text | query: 'stalling compactions', k: 5 }
 
 :order id
